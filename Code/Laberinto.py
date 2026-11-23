@@ -70,6 +70,7 @@ FPS = 60 # desired framerate in frames per second.
 DANO_ENEMIGO = 10            # vida que quita tocar a un enemigo
 DANO_JEFE = 20               # vida que quita tocar al jefe
 DANO_BALA_ENEMIGA = 10       # vida que quita una bala enemiga
+DANO_BATE = 50               # vida que quita un batazo (como una bala: 2 a un perro)
 DANO_BALA_JUGADOR = 50       # vida que quita al enemigo una bala del jugador (enemigos: 100, jefe: VIDA_JEFE)
 VIDA_JEFE = 200
 TIEMPO_INVULNERABLE_MS = 1000  # tras una herida, el jugador no recibe otra durante este tiempo
@@ -328,6 +329,8 @@ class App:
 
         self.imagen_laser = pygame.image.load("./Resources/pistola-laser.png")
         self.imagen_laser = pygame.transform.scale(self.imagen_laser, (20, 20))
+
+        self.imagen_bate = pygame.transform.smoothscale(pygame.image.load("./Resources/batebaseball.png"), (24, 24))
 
         self.imagen_clock = pygame.image.load("./Resources/clock.png")
         self.imagen_clock = pygame.transform.scale(self.imagen_clock, (40, 40))
@@ -1360,6 +1363,10 @@ class App:
         if self.player.flagDisparo == True:
             self.player.balas.update()
 
+        # Bate: avanza la animación del batazo y golpea a quien toque.
+        self.player.bate.actualizar()
+        self.golpesBate()
+
         if self.JefeEnemigo.flagDisparo == True:
             self.JefeEnemigo.balas.update()
 
@@ -1957,6 +1964,47 @@ class App:
                 pygame.draw.polygon(self.superficieConos, color, poligono)
         self.pantalla.blit(self.superficieConos, vista.topleft)
     
+    # Barra espaciadora: dispara si quedan balas; si no, batazo con el bate.
+    def accionJugador(self):
+        if self.player.usaBate():
+            if self.player.batazo():
+                logging.info('¡Batazo del jugador!')
+            return
+        logging.info('¡Disparo jugador!')
+        if self.player.disparo():
+            self.estadisticas.registrarDisparo()
+            self.hacerRuido(self.player.rect.center)  # el disparo se oye
+
+    # Durante la parte del batazo que golpea, el bate hiere a los enemigos que toca (a cada uno una
+    # vez por batazo). No atraviesa paredes ni puertas cerradas. Golpear a un enemigo lo alerta.
+    def golpesBate(self):
+        bate = self.player.bate
+        if not bate.golpea():
+            return []
+        centro = self.player.rect.center
+        puntos = bate.puntos(centro, self.player.orientacion)
+        cerca = pygame.Rect(0, 0, 4 * CASILLA_PIXEL, 4 * CASILLA_PIXEL)
+        cerca.center = centro
+        obstaculos = [p.rect for p in self.maze.MazeParedes if cerca.colliderect(p.rect)]
+        obstaculos += [p.rect for p in self.maze.MazePuertas if not p.abierta and cerca.colliderect(p.rect)]
+        golpeados = []
+        ahora = pygame.time.get_ticks()
+        for enemigo in list(self.EnemigosGroup):
+            if enemigo in bate.golpeados:
+                continue
+            punto = next((p for p in puntos if enemigo.rect.collidepoint(p)), None)
+            if punto is None or any(r.clipline(centro, punto) for r in obstaculos):
+                continue
+            bate.golpeados.add(enemigo)
+            golpeados.append(enemigo)
+            muerto = enemigo.recibirDisparo(DANO_BATE)
+            logging.info("Batazo a un enemigo en (%s, %s)%s", enemigo.x, enemigo.y, " y muere" if muerto else "")
+            if muerto:
+                self.HeadPuntuacion.puntos += PUNTOS_JEFE if enemigo.isJefeEnemigo else PUNTOS_ENEMIGO
+            elif enemigo.kia.verJugador(ahora):
+                self.darAlarma(enemigo)
+        return golpeados
+
     # Casillas de las puertas cerradas (una puerta puede ocupar 2 o 3): son pared para la IA y el sonido.
     def casillasPuertasCerradas(self):
         return {c for p in self.maze.MazePuertas if not p.abierta for c in p.casillas}
@@ -2074,6 +2122,7 @@ class App:
             self.pantalla.blit(self._jugador, (self.player.x, self.player.y))
         else:
             self.pantalla.blit(self._jugador, (self.player.x, self.player.y))
+        self.pintarBate()
 
         if self.pintaRectángulos == True:
             pygame.draw.rect(self.pantalla, (0, 255, 0), self.player.rect, 2)
@@ -2166,6 +2215,12 @@ class App:
         # Haces de las alarmas encendidas, por encima de todo (también de la oscuridad).
         self.pintarHacesAlarmas(pygame.time.get_ticks())
 
+    # El bate en las manos del jugador cuando no le quedan balas (o mientras termina un batazo).
+    def pintarBate(self):
+        if self.player.usaBate() or self.player.bate.activo:
+            centro = (self.player.x + self.player.rect.width // 2, self.player.y + self.player.rect.height // 2)
+            self.player.bate.dibujar(self.pantalla, centro, self.player.orientacion)
+
     # Parpadeo rojo del jugador y de los enemigos tras un choque (también en el mundo).
     def pintarEfectoRojo(self):
         # Aplicar efecto rojo y vibración cuando jugador y Enemigo/s
@@ -2219,6 +2274,8 @@ class App:
         self.HeadReloj.conversionTexto()
         self.HeadPuntuacion.conversionTexto()
         self.HeadGunAmmo.conversionTexto()
+        if self.player.usaBate():
+            self.HeadGunAmmo.textoArma, self.HeadGunAmmo.textoMunicion = "Bate", "-"
         self.HeadHuesos.conversionTexto()
 
         # Pinto los valores del HUB o cabecera de valores.
@@ -2239,6 +2296,9 @@ class App:
 
         if self.player.laser:
             self.pantalla.blit(self.imagen_laser, (780, 110))
+
+        # El bate siempre está: es el arma cuando se acaban las balas.
+        self.pantalla.blit(self.imagen_bate, (815, 108))
 
         # Puntuación - OPTIMIZADO: usar fuente precargada
         puntos_text = self.font_hud.render(f"Puntos: {self.HeadPuntuacion.textoPuntos}", True, (255, 255, 0))
@@ -2366,10 +2426,7 @@ class App:
                         self.player.moveDown()
                     if event.key == pygame.K_SPACE:
                         logging.info('¡¡¡ BARRA ESPACIADORA !!!')
-                        logging.info('¡Disparo jugador!')
-                        if self.player.disparo():
-                            self.estadisticas.registrarDisparo()
-                            self.hacerRuido(self.player.rect.center)  # el disparo se oye
+                        self.accionJugador()
                     if event.key == pygame.K_RETURN:
                         logging.info('¡¡¡ INTRO !!!')
                         self.JefeEnemigo.alarma = True

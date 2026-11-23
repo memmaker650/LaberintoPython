@@ -48,7 +48,7 @@ alcanzable, objetos sobre suelo, una salida, niveles repetidos…
 | Tecla | Acción |
 |---|---|
 | ← ↑ → ↓ | Mover al jugador |
-| ESPACIO | Disparar |
+| ESPACIO | Disparar; sin balas, batazo con el bate de béisbol |
 | P | Pausa |
 | S | Música on/off |
 | ESC | Guardar la partida y salir |
@@ -148,13 +148,14 @@ flowchart TD
 | Bala enemiga | −10 de vida |
 | Tras una herida | 1 s sin recibir otra |
 | Balas para matar | 2 a un enemigo (+50 puntos), 4 al jefe (+200 puntos) |
+| Bate (sin balas) | Un batazo quita lo mismo que una bala: 2 a un enemigo, 4 al jefe. Golpea en arco delante del jugador, no atraviesa paredes ni puertas cerradas y alerta al enemigo golpeado |
 | Hueso / pila de huesos | +10 puntos / +50 puntos y 10 huesos |
 | Moneda de oro | +100 puntos |
 | Botiquín | +30 de vida |
 | Vida a 0 | GAME OVER |
 | Tocar la bandera de salida | Nivel completado |
 
-Los valores de combate son constantes al principio de `Laberinto.py` (`DANO_ENEMIGO`, `DANO_BALA_JUGADOR`,
+Los valores de combate son constantes al principio de `Laberinto.py` (`DANO_ENEMIGO`, `DANO_BALA_JUGADOR`, `DANO_BATE`,
 `VIDA_JEFE`…).
 
 ### Enemigos

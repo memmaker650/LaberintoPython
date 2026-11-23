@@ -160,6 +160,77 @@ class Disparos(pygame.sprite.Sprite):
             self.kill()
 
 
+# ---------- Bate de béisbol: el arma cuando el jugador se queda sin balas ----------
+DURACION_BATAZO = 18        # fotogramas que dura un batazo (0,3 s a 60 fps)
+ARCO_BATAZO = 130           # grados que barre el bate, centrados en hacia donde mira el jugador
+ANGULO_REPOSO = -60         # sin batazo, el bate va levantado (grados respecto a la orientación)
+LARGO_BATE = 26             # píxeles
+SEPARACION_BATE = 6         # la empuñadura, a esta distancia del centro del jugador
+GOLPE_DESDE, GOLPE_HASTA = 0.25, 0.85   # parte del batazo en la que el bate golpea
+# Orientación del jugador (0 arriba, 1 derecha, 2 abajo, 3 izquierda) -> ángulo en pantalla
+# (0 = derecha, 90 = abajo).
+ANGULO_ORIENTACION = {0: -90, 1: 0, 2: 90, 3: 180}
+
+
+class Bate:
+    imagenBase = None       # el bate apuntando a la derecha, con la empuñadura a la izquierda
+
+    def __init__(self):
+        if Bate.imagenBase is None:
+            imagen = load_image("batebaseball.png", IMG_DIR, alpha=True)
+            imagen = pygame.transform.rotate(imagen, -45)          # en el dibujo apunta arriba a la derecha
+            imagen = imagen.subsurface(imagen.get_bounding_rect()).copy()
+            alto = max(4, round(imagen.get_height() * LARGO_BATE / imagen.get_width()))
+            Bate.imagenBase = pygame.transform.smoothscale(imagen, (LARGO_BATE, alto))
+        self.fotogramas = 0     # fotogramas que le quedan al batazo (0 = no está golpeando)
+        self.golpeados = set()  # enemigos ya golpeados en este batazo (cada uno, una vez)
+
+    @property
+    def activo(self):
+        return self.fotogramas > 0
+
+    # Empieza un batazo; si ya hay uno en marcha, no (devuelve False).
+    def empezar(self):
+        if self.activo:
+            return False
+        self.fotogramas = DURACION_BATAZO
+        self.golpeados = set()
+        return True
+
+    def actualizar(self):
+        if self.fotogramas > 0:
+            self.fotogramas -= 1
+
+    # Lo que lleva hecho el batazo, de 0 a 1.
+    def progreso(self):
+        return (DURACION_BATAZO - self.fotogramas) / DURACION_BATAZO if self.activo else 0.0
+
+    # Ángulo del bate en pantalla: en reposo, levantado; durante el batazo, barre el arco.
+    def angulo(self, orientacion):
+        base = ANGULO_ORIENTACION.get(orientacion, 0)
+        if not self.activo:
+            return base + ANGULO_REPOSO
+        return base - ARCO_BATAZO / 2 + ARCO_BATAZO * self.progreso()
+
+    def golpea(self):
+        return self.activo and GOLPE_DESDE <= self.progreso() <= GOLPE_HASTA
+
+    def _direccion(self, orientacion):
+        return pygame.math.Vector2(1, 0).rotate(self.angulo(orientacion))
+
+    # Puntos del bate (de la mitad a la punta) con los que se golpea.
+    def puntos(self, centro, orientacion):
+        d = self._direccion(orientacion)
+        empunadura = pygame.math.Vector2(centro) + d * SEPARACION_BATE
+        return [empunadura + d * (LARGO_BATE * t) for t in (0.5, 0.75, 1.0)]
+
+    def dibujar(self, superficie, centro, orientacion):
+        d = self._direccion(orientacion)
+        imagen = pygame.transform.rotate(self.imagenBase, -self.angulo(orientacion))
+        medio = pygame.math.Vector2(centro) + d * (SEPARACION_BATE + LARGO_BATE / 2)
+        superficie.blit(imagen, imagen.get_rect(center=(round(medio.x), round(medio.y))))
+
+
 class Player(pygame.sprite.Sprite):
     x = 23
     y = 23
@@ -202,6 +273,15 @@ class Player(pygame.sprite.Sprite):
         self.mask = pygame.mask.from_surface(self.image)
         
         self.sonidoDisparo = pygame.mixer.Sound("./Resources/Sonidos/gunshot.mp3")
+        self.bate = Bate()
+
+    # Sin balas el arma es el bate.
+    def usaBate(self):
+        return self.municion <= 0
+
+    # Barra espaciadora sin balas: batazo (False si ya está dando uno).
+    def batazo(self):
+        return self.usaBate() and self.bate.empezar()
 
     def inicio(self, vx, vy):
         self.x = random.randint(0, vx)
