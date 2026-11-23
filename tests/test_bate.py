@@ -5,8 +5,8 @@ import pytest
 
 import Laberinto
 import player
-from player import ARCO_BATAZO, DURACION_BATAZO, Bate
-from test_laberinto import app, enemigos_normales, juego, mover_jugador  # noqa: F401 (fixtures)
+from player import ARCO_BATAZO, DURACION_BATAZO, Bate, Pistola
+from test_laberinto import app, ejecutar, enemigos_normales, juego, mover_jugador, teclas  # noqa: F401 (fixtures)
 
 
 # ---------- El bate ----------
@@ -146,3 +146,115 @@ def test_dibujar_el_bate_pinta_junto_al_jugador():
     Bate().dibujar(sup, (50, 50), 1)
     pintados = [(x, y) for x in range(100) for y in range(100) if sup.get_at((x, y))[:3] != (0, 0, 0)]
     assert pintados and all(abs(x - 50) <= 40 and abs(y - 50) <= 40 for x, y in pintados)
+
+
+# ---------- Pistola en la mano y cambio de arma (teclas 1 y 2) ----------
+
+def dibujado(funcion, centro=(50, 50), orientacion=1):
+    sup = pygame.Surface((100, 100))
+    sup.fill((0, 0, 0))
+    funcion(sup, centro, orientacion)
+    return [(x, y) for x in range(100) for y in range(100) if sup.get_at((x, y))[:3] != (0, 0, 0)]
+
+
+@pytest.mark.parametrize("orientacion", [0, 1, 2, 3])
+def test_la_pistola_va_pegada_al_cuerpo(orientacion):
+    pintados = dibujado(Pistola().dibujar, orientacion=orientacion)
+    # Dentro (o casi) del jugador de 22x22 centrado en (50, 50).
+    assert pintados and all(abs(x - 50) <= 14 and abs(y - 50) <= 14 for x, y in pintados)
+
+
+@pytest.mark.parametrize("orientacion", [1, 3])
+def test_la_pistola_por_debajo_de_los_ojos_y_hacia_donde_mira(orientacion):
+    pintados = dibujado(Pistola().dibujar, orientacion=orientacion)
+    assert min(y for _, y in pintados) >= 50                    # los ojos están en la mitad de arriba
+    xs = [x for x, _ in pintados]
+    assert (min(xs) > 45) if orientacion == 1 else (max(xs) < 55)
+
+
+def test_la_pistola_es_mas_pequena_que_el_bate():
+    Pistola()
+    assert max(Pistola.imagenes[1].get_size()) < player.LARGO_BATE
+
+
+def test_seleccionar_arma(juego):
+    p = juego.player
+    assert p.arma == "pistola" and not p.usaBate()
+    p.seleccionarArma("bate")
+    assert p.usaBate()
+    with pytest.raises(ValueError):
+        p.seleccionarArma("lanzallamas")
+
+
+def test_con_el_bate_elegido_no_gasta_balas(juego):
+    juego.player.municion = 5
+    juego.player.seleccionarArma("bate")
+    juego.accionJugador()
+    assert juego.player.bate.activo and juego.player.municion == 5 and len(juego.player.balas) == 0
+    juego.player.bate.fotogramas = 0
+    juego.player.seleccionarArma("pistola")
+    juego.accionJugador()
+    assert juego.player.municion == 4 and not juego.player.bate.activo
+
+
+@pytest.mark.parametrize("pulsadas, arma", [
+    ([pygame.K_1], "bate"), ([pygame.K_1, pygame.K_2], "pistola"), ([pygame.K_KP2, pygame.K_KP1], "bate")])
+def test_teclas_1_y_2(monkeypatch, juego, pulsadas, arma):
+    monkeypatch.setattr(juego, "on_init", lambda: True)
+    teclas(*[(pygame.KEYDOWN, k) for k in pulsadas])
+    ejecutar(juego)
+    assert juego.player.arma == arma
+
+
+def test_sin_balas_aunque_elija_la_pistola_usa_el_bate(juego):
+    juego.player.municion = 0
+    juego.player.seleccionarArma("pistola")
+    assert juego.player.usaBate()
+
+
+def test_se_pinta_el_arma_elegida(juego):
+    llamadas = []
+    for arma in (juego.player.bate, juego.player.pistolaMano):
+        original = arma.dibujar
+        arma.dibujar = (lambda nombre, original: lambda *a: llamadas.append(nombre) or original(*a))(
+            type(arma).__name__, original)
+    juego.player.municion = 5
+    juego.on_render()
+    juego.player.seleccionarArma("bate")
+    juego.on_render()
+    assert llamadas == ["Pistola", "Bate"]
+    assert juego.HeadGunAmmo.textoArma == "Bate"
+
+
+def test_el_arma_elegida_se_guarda_en_la_partida(juego):
+    juego.player.seleccionarArma("bate")
+    estado = juego.estadoPartida()
+    assert estado["jugador"]["arma"] == "bate"
+    juego.player.seleccionarArma("pistola")
+    juego.restaurarPartida(estado)
+    assert juego.player.arma == "bate"
+    del estado["jugador"]["arma"]                               # partida guardada antes de esto
+    juego.restaurarPartida(estado)
+    assert juego.player.arma == "pistola"
+
+
+@pytest.mark.parametrize("orientacion", [1, 3])
+def test_la_bala_horizontal_sale_a_la_altura_de_la_pistola(juego, orientacion):
+    p = juego.player
+    p.municion, p.orientacion = 5, orientacion
+    p.x, p.y = 300, 400
+    p.disparo()
+    pistola = p.pistolaMano.rectEn((p.x + p.rect.width // 2, p.y + p.rect.height // 2), orientacion)
+    assert p.bala.rect.centery == pistola.centery and p.bala.y == p.bala.rect.y
+    # Justo delante del cañón: pegada a la pistola pero sin taparla.
+    assert not p.bala.rect.colliderect(pistola)
+    assert (p.bala.rect.left == pistola.right) if orientacion == 1 else (p.bala.rect.right == pistola.left)
+
+
+@pytest.mark.parametrize("orientacion", [0, 2])
+def test_la_bala_vertical_no_cambia(juego, orientacion):
+    p = juego.player
+    p.municion, p.orientacion = 5, orientacion
+    p.x, p.y = 300, 400
+    p.disparo()
+    assert p.bala.rect.topleft == (300, 400)

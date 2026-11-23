@@ -1065,7 +1065,7 @@ class App:
             "huesos": self.HeadHuesos.NumeroHuesos,
             "jugador": {
                 "x": self.player.x, "y": self.player.y, "orientacion": self.player.orientacion,
-                "municion": self.player.municion,
+                "municion": self.player.municion, "arma": self.player.arma,
                 "objetos": {nombre: bool(getattr(self.player, nombre)) for nombre in OBJETOS_JUGADOR},
             },
             "objetosTocados": sorted(self.casillaObjetosTocados),
@@ -1119,6 +1119,7 @@ class App:
         self.player.rect.topleft = (self.player.x, self.player.y)
         self.player.orientacion = datos["orientacion"]
         self.player.municion = datos["municion"]
+        self.player.arma = datos.get("arma", "pistola")     # partidas guardadas antes de elegir arma
         for nombre, valor in datos["objetos"].items():
             setattr(self.player, nombre, valor)
         self.flagInit = False  # no volver a colocar al jugador en la casilla de inicio
@@ -2122,7 +2123,7 @@ class App:
             self.pantalla.blit(self._jugador, (self.player.x, self.player.y))
         else:
             self.pantalla.blit(self._jugador, (self.player.x, self.player.y))
-        self.pintarBate()
+        self.pintarArma()
 
         if self.pintaRectángulos == True:
             pygame.draw.rect(self.pantalla, (0, 255, 0), self.player.rect, 2)
@@ -2215,11 +2216,14 @@ class App:
         # Haces de las alarmas encendidas, por encima de todo (también de la oscuridad).
         self.pintarHacesAlarmas(pygame.time.get_ticks())
 
-    # El bate en las manos del jugador cuando no le quedan balas (o mientras termina un batazo).
-    def pintarBate(self):
+    # El arma en las manos del jugador: el bate (elegido, sin balas o mientras termina un batazo) o
+    # la pistola, pegada al cuerpo.
+    def pintarArma(self):
+        centro = (self.player.x + self.player.rect.width // 2, self.player.y + self.player.rect.height // 2)
         if self.player.usaBate() or self.player.bate.activo:
-            centro = (self.player.x + self.player.rect.width // 2, self.player.y + self.player.rect.height // 2)
             self.player.bate.dibujar(self.pantalla, centro, self.player.orientacion)
+        else:
+            self.player.pistolaMano.dibujar(self.pantalla, centro, self.player.orientacion)
 
     # Parpadeo rojo del jugador y de los enemigos tras un choque (también en el mundo).
     def pintarEfectoRojo(self):
@@ -2424,6 +2428,10 @@ class App:
                         self.movimiento = True
                         logging.info('¡¡¡ Pulsado flecha ABAJO !!!')
                         self.player.moveDown()
+                    if event.key in (pygame.K_1, pygame.K_KP1):
+                        self.player.seleccionarArma("bate")
+                    if event.key in (pygame.K_2, pygame.K_KP2):
+                        self.player.seleccionarArma("pistola")
                     if event.key == pygame.K_SPACE:
                         logging.info('¡¡¡ BARRA ESPACIADORA !!!')
                         self.accionJugador()

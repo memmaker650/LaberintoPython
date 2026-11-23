@@ -48,7 +48,8 @@ alcanzable, objetos sobre suelo, una salida, niveles repetidos…
 | Tecla | Acción |
 |---|---|
 | ← ↑ → ↓ | Mover al jugador |
-| ESPACIO | Disparar; sin balas, batazo con el bate de béisbol |
+| ESPACIO | Disparar con la pistola o batazo con el bate (sin balas, siempre el bate) |
+| 1 / 2 | Elegir el bate / la pistola (el jugador lleva en la mano el arma elegida) |
 | P | Pausa |
 | S | Música on/off |
 | ESC | Guardar la partida y salir |

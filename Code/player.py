@@ -231,6 +231,39 @@ class Bate:
         superficie.blit(imagen, imagen.get_rect(center=(round(medio.x), round(medio.y))))
 
 
+# ---------- Pistola en la mano del jugador ----------
+ANCHO_PISTOLA = 13          # píxeles
+# Desde el centro del jugador: pegada al cuerpo y por debajo de los ojos, hacia donde mira.
+POSICION_PISTOLA = {0: (8, 5), 1: (6, 5), 2: (6, 6), 3: (-6, 5)}
+
+
+class Pistola:
+    imagenes = None         # {orientación: imagen con el cañón hacia donde mira el jugador}
+
+    def __init__(self):
+        if Pistola.imagenes is None:
+            imagen = load_image("pistola.png", IMG_DIR, alpha=True)            # en el dibujo apunta a la izquierda
+            imagen = imagen.subsurface(imagen.get_bounding_rect()).copy()
+            alto = max(4, round(imagen.get_height() * ANCHO_PISTOLA / imagen.get_width()))
+            izquierda = pygame.transform.smoothscale(imagen, (ANCHO_PISTOLA, alto))
+            derecha = pygame.transform.flip(izquierda, True, False)
+            Pistola.imagenes = {1: derecha, 3: izquierda,
+                                0: pygame.transform.rotate(derecha, 90), 2: pygame.transform.rotate(derecha, -90)}
+
+    # Dónde se pinta la pistola (para un jugador con ese centro, mirando hacia 'orientacion').
+    def rectEn(self, centro, orientacion):
+        imagen = self.imagenes.get(orientacion, self.imagenes[1])
+        dx, dy = POSICION_PISTOLA.get(orientacion, POSICION_PISTOLA[1])
+        return imagen.get_rect(center=(centro[0] + dx, centro[1] + dy))
+
+    def dibujar(self, superficie, centro, orientacion):
+        imagen = self.imagenes.get(orientacion, self.imagenes[1])
+        superficie.blit(imagen, self.rectEn(centro, orientacion))
+
+
+ARMAS_MANO = ("bate", "pistola")    # tecla 1: bate, tecla 2: pistola
+
+
 class Player(pygame.sprite.Sprite):
     x = 23
     y = 23
@@ -274,10 +307,17 @@ class Player(pygame.sprite.Sprite):
         
         self.sonidoDisparo = pygame.mixer.Sound("./Resources/Sonidos/gunshot.mp3")
         self.bate = Bate()
+        self.pistolaMano = Pistola()
+        self.arma = "pistola"       # arma elegida (teclas 1 y 2)
 
-    # Sin balas el arma es el bate.
+    def seleccionarArma(self, arma):
+        if arma not in ARMAS_MANO:
+            raise ValueError(f"Arma desconocida: {arma}")
+        self.arma = arma
+
+    # El bate se usa si está elegido o si no quedan balas.
     def usaBate(self):
-        return self.municion <= 0
+        return self.arma == "bate" or self.municion <= 0
 
     # Barra espaciadora sin balas: batazo (False si ya está dando uno).
     def batazo(self):
@@ -372,6 +412,17 @@ class Player(pygame.sprite.Sprite):
         if self.municion > 0:
             # logging.info("Player DISPARO: Hay munición.")
             self.bala = Disparos(self.x, self.y, True, self.orientacion)
+            if self.orientacion in (1, 3):
+                # En horizontal la bala sale justo delante del cañón de la pistola (a su altura, por
+                # debajo de los ojos), sin taparla.
+                pistola = self.pistolaMano.rectEn(
+                    (self.x + self.rect.width // 2, self.y + self.rect.height // 2), self.orientacion)
+                self.bala.rect.centery = pistola.centery
+                if self.orientacion == 1:
+                    self.bala.rect.left = pistola.right
+                else:
+                    self.bala.rect.right = pistola.left
+                self.bala.x, self.bala.y = self.bala.rect.x, self.bala.rect.y
             self.balas.add(self.bala)
             self.flagDisparo = True
             self.municion -= 1
