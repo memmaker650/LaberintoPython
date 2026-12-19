@@ -4,6 +4,7 @@ import pygame
 import pytest
 
 import KerberosIA
+import MazeLab
 import player
 from player import BIAS, SCREEN_HEIGHT, SCREEN_WIDTH
 from MazeLab import NUM_CASILLAS_H as H
@@ -81,7 +82,7 @@ def test_disparo_update_mueve(orient, dx, dy):
 
 @pytest.mark.parametrize("x, y, orient", [
     (1, 500, 3),                    # sale por la izquierda
-    (SCREEN_WIDTH, 500, 1),         # sale por la derecha
+    (MazeLab.ANCHO_MUNDO, 500, 1),  # sale por la derecha del laberinto (no de la pantalla)
     (400, BIAS, 0),                 # entra en la cabecera
     (400, SCREEN_HEIGHT, 2),        # sale por abajo
 ])
@@ -212,6 +213,23 @@ def test_player_escalaGrises(jugador):
 
 
 # ---------- Enemigo ----------
+def test_enemigos_comparten_imagenes_y_sonido():
+    # Se leen del disco una sola vez (antes, cada enemigo volvía a cargarlas).
+    uno, otro = player.Enemigo(), player.Enemigo()
+    assert uno.imageEnemigo is otro.imageEnemigo
+    assert uno.imageJefeEnemigo is otro.imageJefeEnemigo
+    assert uno.sonidoDisparoEnemigo is otro.sonidoDisparoEnemigo
+    assert uno.imageEnemigo.get_size() == uno.imageJefeEnemigo.get_size() == (22, 22)
+
+
+def test_parpadeo_rojo_no_toca_la_imagen_compartida():
+    e = player.Enemigo()
+    antes = pygame.image.tobytes(e.imageEnemigo, "RGBA")
+    roja = e.dibujaDaño(False)
+    assert roja is not e.imageEnemigo
+    assert pygame.image.tobytes(e.imageEnemigo, "RGBA") == antes
+
+
 def test_enemigo_init(enemigo):
     assert enemigo.vida == 100 and enemigo.municion == 100
     assert enemigo.orientacion == 2
@@ -334,7 +352,7 @@ def test_enemigo_cambiar_direccion(enemigo, antes, despues):
     enemigo.cambiar_direccion()
     assert enemigo.orientacion == despues
     assert enemigo.kia.orientacion == despues
-    assert enemigo.speedV == -1
+    assert enemigo.speedV == 1  # la media vuelta no invierte la velocidad (antes iba "hacia abajo" hacia arriba)
 
 
 def test_jefe_cambiar_direccion_avisa_a_la_ia(jefe):

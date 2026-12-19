@@ -57,6 +57,41 @@ def entorno_limpio():
     _vaciar_grupos_maze()
 
 
+_obtener_eventos = pygame.event.get
+
+
+@pytest.fixture(autouse=True)
+def eventos_sin_bloqueo(monkeypatch):
+    # Los menús y el diálogo esperan eventos en un bucle infinito. Si un test se queda
+    # esperando eventos que nunca llegan, falla en vez de bloquear toda la suite.
+    vacios = [0]
+
+    def obtener(*args, **kwargs):
+        eventos = _obtener_eventos(*args, **kwargs)
+        vacios[0] = 0 if eventos else vacios[0] + 1
+        if vacios[0] > 600:
+            raise RuntimeError("El test espera eventos de pygame que nunca llegan (bucle bloqueado)")
+        return eventos
+    monkeypatch.setattr(pygame.event, "get", obtener)
+
+
+@pytest.fixture(autouse=True)
+def bd_de_prueba(monkeypatch, tmp_path):
+    # Ningún test escribe en la base de datos real (la de la carpeta de datos, ver rutas.py).
+    import Laberinto
+    ruta = str(tmp_path / "prueba.db")
+    monkeypatch.setattr(Laberinto, "RUTA_BD", ruta)
+    return ruta
+
+
+@pytest.fixture(autouse=True)
+def laberinto_por_defecto(monkeypatch):
+    # Los tests usan el laberinto por defecto de MazeLab (sus puertas, zonas y scroll); los del
+    # nivel inicial real (Level_0.json) lo vuelven a poner en su sitio.
+    import Laberinto
+    monkeypatch.setattr(Laberinto, "NIVEL_INICIAL", None)
+
+
 @pytest.fixture
 def maze():
     return MazeLab.Maze()
