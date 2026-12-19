@@ -156,8 +156,112 @@ class Disparos(pygame.sprite.Sprite):
             self.kill()
         elif self.rect.y < BIAS:
             self.kill()
-        elif self.rect.y > SCREEN_HEIGHT:
+        elif self.rect.y > MazeLab.ALTO_MUNDO:  # el mundo puede ser más alto que la pantalla
             self.kill()
+
+
+# ---------- Bate de béisbol: el arma cuando el jugador se queda sin balas ----------
+DURACION_BATAZO = 18        # fotogramas que dura un batazo (0,3 s a 60 fps)
+ARCO_BATAZO = 130           # grados que barre el bate, centrados en hacia donde mira el jugador
+ANGULO_REPOSO = -60         # sin batazo, el bate va levantado (grados respecto a la orientación)
+LARGO_BATE = 26             # píxeles
+SEPARACION_BATE = 6         # la empuñadura, a esta distancia del centro del jugador
+GOLPE_DESDE, GOLPE_HASTA = 0.25, 0.85   # parte del batazo en la que el bate golpea
+# Orientación del jugador (0 arriba, 1 derecha, 2 abajo, 3 izquierda) -> ángulo en pantalla
+# (0 = derecha, 90 = abajo).
+ANGULO_ORIENTACION = {0: -90, 1: 0, 2: 90, 3: 180}
+
+
+class Bate:
+    imagenBase = None       # el bate apuntando a la derecha, con la empuñadura a la izquierda
+
+    def __init__(self):
+        if Bate.imagenBase is None:
+            imagen = load_image("batebaseball.png", IMG_DIR, alpha=True)
+            imagen = pygame.transform.rotate(imagen, -45)          # en el dibujo apunta arriba a la derecha
+            imagen = imagen.subsurface(imagen.get_bounding_rect()).copy()
+            alto = max(4, round(imagen.get_height() * LARGO_BATE / imagen.get_width()))
+            Bate.imagenBase = pygame.transform.smoothscale(imagen, (LARGO_BATE, alto))
+        self.fotogramas = 0     # fotogramas que le quedan al batazo (0 = no está golpeando)
+        self.golpeados = set()  # enemigos ya golpeados en este batazo (cada uno, una vez)
+
+    @property
+    def activo(self):
+        return self.fotogramas > 0
+
+    # Empieza un batazo; si ya hay uno en marcha, no (devuelve False).
+    def empezar(self):
+        if self.activo:
+            return False
+        self.fotogramas = DURACION_BATAZO
+        self.golpeados = set()
+        return True
+
+    def actualizar(self):
+        if self.fotogramas > 0:
+            self.fotogramas -= 1
+
+    # Lo que lleva hecho el batazo, de 0 a 1.
+    def progreso(self):
+        return (DURACION_BATAZO - self.fotogramas) / DURACION_BATAZO if self.activo else 0.0
+
+    # Ángulo del bate en pantalla: en reposo, levantado; durante el batazo, barre el arco.
+    def angulo(self, orientacion):
+        base = ANGULO_ORIENTACION.get(orientacion, 0)
+        if not self.activo:
+            return base + ANGULO_REPOSO
+        return base - ARCO_BATAZO / 2 + ARCO_BATAZO * self.progreso()
+
+    def golpea(self):
+        return self.activo and GOLPE_DESDE <= self.progreso() <= GOLPE_HASTA
+
+    def _direccion(self, orientacion):
+        return pygame.math.Vector2(1, 0).rotate(self.angulo(orientacion))
+
+    # Puntos del bate (de la mitad a la punta) con los que se golpea.
+    def puntos(self, centro, orientacion):
+        d = self._direccion(orientacion)
+        empunadura = pygame.math.Vector2(centro) + d * SEPARACION_BATE
+        return [empunadura + d * (LARGO_BATE * t) for t in (0.5, 0.75, 1.0)]
+
+    def dibujar(self, superficie, centro, orientacion):
+        d = self._direccion(orientacion)
+        imagen = pygame.transform.rotate(self.imagenBase, -self.angulo(orientacion))
+        medio = pygame.math.Vector2(centro) + d * (SEPARACION_BATE + LARGO_BATE / 2)
+        superficie.blit(imagen, imagen.get_rect(center=(round(medio.x), round(medio.y))))
+
+
+# ---------- Pistola en la mano del jugador ----------
+ANCHO_PISTOLA = 13          # píxeles
+# Desde el centro del jugador: pegada al cuerpo y por debajo de los ojos, hacia donde mira.
+POSICION_PISTOLA = {0: (8, 5), 1: (6, 5), 2: (6, 6), 3: (-6, 5)}
+
+
+class Pistola:
+    imagenes = None         # {orientación: imagen con el cañón hacia donde mira el jugador}
+
+    def __init__(self):
+        if Pistola.imagenes is None:
+            imagen = load_image("pistola.png", IMG_DIR, alpha=True)            # en el dibujo apunta a la izquierda
+            imagen = imagen.subsurface(imagen.get_bounding_rect()).copy()
+            alto = max(4, round(imagen.get_height() * ANCHO_PISTOLA / imagen.get_width()))
+            izquierda = pygame.transform.smoothscale(imagen, (ANCHO_PISTOLA, alto))
+            derecha = pygame.transform.flip(izquierda, True, False)
+            Pistola.imagenes = {1: derecha, 3: izquierda,
+                                0: pygame.transform.rotate(derecha, 90), 2: pygame.transform.rotate(derecha, -90)}
+
+    # Dónde se pinta la pistola (para un jugador con ese centro, mirando hacia 'orientacion').
+    def rectEn(self, centro, orientacion):
+        imagen = self.imagenes.get(orientacion, self.imagenes[1])
+        dx, dy = POSICION_PISTOLA.get(orientacion, POSICION_PISTOLA[1])
+        return imagen.get_rect(center=(centro[0] + dx, centro[1] + dy))
+
+    def dibujar(self, superficie, centro, orientacion):
+        imagen = self.imagenes.get(orientacion, self.imagenes[1])
+        superficie.blit(imagen, self.rectEn(centro, orientacion))
+
+
+ARMAS_MANO = ("bate", "pistola")    # tecla 1: bate, tecla 2: pistola
 
 
 class Player(pygame.sprite.Sprite):
@@ -202,6 +306,22 @@ class Player(pygame.sprite.Sprite):
         self.mask = pygame.mask.from_surface(self.image)
         
         self.sonidoDisparo = pygame.mixer.Sound("./Resources/Sonidos/gunshot.mp3")
+        self.bate = Bate()
+        self.pistolaMano = Pistola()
+        self.arma = "pistola"       # arma elegida (teclas 1 y 2)
+
+    def seleccionarArma(self, arma):
+        if arma not in ARMAS_MANO:
+            raise ValueError(f"Arma desconocida: {arma}")
+        self.arma = arma
+
+    # El bate se usa si está elegido o si no quedan balas.
+    def usaBate(self):
+        return self.arma == "bate" or self.municion <= 0
+
+    # Barra espaciadora sin balas: batazo (False si ya está dando uno).
+    def batazo(self):
+        return self.usaBate() and self.bate.empezar()
 
     def inicio(self, vx, vy):
         self.x = random.randint(0, vx)
@@ -292,6 +412,17 @@ class Player(pygame.sprite.Sprite):
         if self.municion > 0:
             # logging.info("Player DISPARO: Hay munición.")
             self.bala = Disparos(self.x, self.y, True, self.orientacion)
+            if self.orientacion in (1, 3):
+                # En horizontal la bala sale justo delante del cañón de la pistola (a su altura, por
+                # debajo de los ojos), sin taparla.
+                pistola = self.pistolaMano.rectEn(
+                    (self.x + self.rect.width // 2, self.y + self.rect.height // 2), self.orientacion)
+                self.bala.rect.centery = pistola.centery
+                if self.orientacion == 1:
+                    self.bala.rect.left = pistola.right
+                else:
+                    self.bala.rect.right = pistola.left
+                self.bala.x, self.bala.y = self.bala.rect.x, self.bala.rect.y
             self.balas.add(self.bala)
             self.flagDisparo = True
             self.municion -= 1
@@ -385,11 +516,11 @@ class Enemigo(pygame.sprite.Sprite):
         self.visionPos = Vector2 (0, 0)
         self.angle = 2
         self.flagDisparo = False
-        self.imageEnemigo = load_image("Chainsaw.png", IMG_DIR, alpha=True)
-        self.imageEnemigo = pygame.transform.scale(self.imageEnemigo, (22, 22))
-        self.rect = self.imageEnemigo.get_rect()
-        self.imageJefeEnemigo = load_image("wilber-eeek.png", IMG_DIR, alpha=True)
-        self.imageJefeEnemigo = pygame.transform.scale(self.imageJefeEnemigo, (22, 22))
+        # Imágenes y sonido se leen del disco una sola vez y los comparten todos los enemigos
+        # (nadie los modifica: el parpadeo rojo trabaja sobre una copia).
+        recursos = Enemigo.recursosCompartidos()
+        self.imageEnemigo = recursos["enemigo"]
+        self.imageJefeEnemigo = recursos["jefe"]
         self.rect = self.imageJefeEnemigo.get_rect()
         # self.visionImage = load_image("linterna.png", "Code/assets", alpha=True)
         # self.visionImage = pygame.transform.scale(self.visionImage, (60, 60))
@@ -408,7 +539,19 @@ class Enemigo(pygame.sprite.Sprite):
         self.visionPos = Vector2([Enemigo.x, Enemigo.y])
         self.offset = Vector2(200, 0)
         self.angle = 0
-        self.sonidoDisparoEnemigo = pygame.mixer.Sound("./Resources/Sonidos/gunfire.mp3")
+        self.sonidoDisparoEnemigo = recursos["disparo"]
+
+    _recursos = None
+
+    @classmethod
+    def recursosCompartidos(cls):
+        if cls._recursos is None:
+            cls._recursos = {
+                "enemigo": pygame.transform.scale(load_image("Chainsaw.png", IMG_DIR, alpha=True), (22, 22)),
+                "jefe": pygame.transform.scale(load_image("wilber-eeek.png", IMG_DIR, alpha=True), (22, 22)),
+                "disparo": pygame.mixer.Sound("./Resources/Sonidos/gunfire.mp3"),
+            }
+        return cls._recursos
 
     def inicio(self, vx, vy):
         # logging.info("Inicio Enemigos")

@@ -6,16 +6,23 @@ DIR_CODIGO = os.path.dirname(os.path.abspath(__file__))
 if DIR_CODIGO not in sys.path:
     sys.path.insert(0, DIR_CODIGO)
 
-# Todas las rutas del juego (Resources, log, DB, Levels, Code/assets) son relativas a la
+# Las rutas del juego (Resources, Levels, Code/assets) son relativas a la
 # raíz del proyecto. Nos situamos ahí ANTES de importar los módulos que cargan imágenes,
 # para que el juego arranque igual desde la raíz, desde Code/ o desde PyCharm.
 DIR_PROYECTO = os.path.dirname(DIR_CODIGO)
 os.chdir(DIR_PROYECTO)
 DIR_NIVELES = os.path.join(DIR_PROYECTO, "Levels")
+# Logs y base de datos van a la carpeta de datos del sistema, fuera del proyecto (ver rutas.py):
+# en macOS ~/Library/Application Support/com.SkullWithGasMask/OctopusMaze.
+import rutas
+DIR_DATOS = str(rutas.carpeta_datos())
+DIR_LOG = os.path.join(DIR_DATOS, "log")
+# Base de datos que viene con el proyecto: se copia a la carpeta de datos la primera vez.
+RUTA_BD_INICIAL = os.path.join(DIR_PROYECTO, "DB", rutas.NOMBRE_BD)
 # Nivel con el que empieza "Nuevo Juego" (y el reinicio tras terminar una partida).
 # None: el laberinto por defecto escrito en MazeLab.
 NIVEL_INICIAL = "Level_0.json"
-RUTA_BD = os.path.join(DIR_PROYECTO, "DB", "tutorial.db")
+RUTA_BD = os.path.join(DIR_DATOS, rutas.NOMBRE_BD)
 
 from typing import Any
 import mates
@@ -34,6 +41,7 @@ import random
 import os
 import sys
 import math
+import re
 
 import pygame
 from pygame.locals import *
@@ -42,6 +50,7 @@ import sqlite3
 import json
 from plyer import notification
 from levels_parser import LevelParser
+import registro
 from MazeLab import Puerta
 
 # ---------------
@@ -61,6 +70,7 @@ FPS = 60 # desired framerate in frames per second.
 DANO_ENEMIGO = 10            # vida que quita tocar a un enemigo
 DANO_JEFE = 20               # vida que quita tocar al jefe
 DANO_BALA_ENEMIGA = 10       # vida que quita una bala enemiga
+DANO_BATE = 50               # vida que quita un batazo (como una bala: 2 a un perro)
 DANO_BALA_JUGADOR = 50       # vida que quita al enemigo una bala del jugador (enemigos: 100, jefe: VIDA_JEFE)
 VIDA_JEFE = 200
 TIEMPO_INVULNERABLE_MS = 1000  # tras una herida, el jugador no recibe otra durante este tiempo
@@ -78,6 +88,15 @@ FLAGS_OBJETOS = ["flagLlave", "flagLlavePuerta", "flagChampi", "flagGranada", "f
 OBJETOS_JUGADOR = ["llavePuerta", "llaveFinNivel", "champi", "pistola", "granada", "laser"]
 PUNTOS_ENEMIGO = 50
 PUNTOS_JEFE = 200
+
+# Dificultad (pantalla de Nuevo Juego): número de enemigos normales, multiplicador del daño que
+# recibe el jugador y alcance de la visión de los enemigos normales (en casillas).
+DIFICULTADES = {
+    "Fácil":   {"enemigos": 3, "dano": 0.5, "vision": 3},
+    "Medio":   {"enemigos": 5, "dano": 1.0, "vision": 4},
+    "Difícil": {"enemigos": 7, "dano": 1.5, "vision": 5},
+}
+DIFICULTAD_POR_DEFECTO = "Medio"
 
 # Visión de los enemigos
 ALCANCE_VISION_ENEMIGO = 4 * CASILLA_PIXEL
@@ -164,7 +183,8 @@ class App:
     enemigo = 0
     JefeEnemigo = 0
     flagInit = True
-    numEnemigos = 5
+    numEnemigos = DIFICULTADES[DIFICULTAD_POR_DEFECTO]["enemigos"]
+    dificultad = DIFICULTAD_POR_DEFECTO
     enemigosArray = []
     PlayerGroup = pygame.sprite.Group()
     EnemigosGroup = pygame.sprite.Group() #Incluirá también al jefe Enemigo.
@@ -262,12 +282,9 @@ class App:
         # Gestión del Mapa
         # Mapa y "mundo" del tamaño del laberinto completo (más ancho que la ventana): se pintan en
         # coordenadas del laberinto y la cámara elige qué parte se ve.
-        self.map_surface = pygame.Surface(
-            (MazeLab.ANCHO_MUNDO, self.windowHeight)).convert()
-        # Sin canal alfa: en macOS, con alfa, las capas translúcidas (conos, linterna) lo dejaban a 0
-        # y al copiar el mundo la pantalla entera quedaba transparente (el HUD salía en cuadros).
-        self.mundo = pygame.Surface((MazeLab.ANCHO_MUNDO, self.windowHeight), 0, 32,
-                                    (0xFF0000, 0x00FF00, 0x0000FF, 0))
+        self.map_surface = None
+        self.mundo = None
+        self.prepararSuperficiesMundo()
         self.flagDebugEnemigos = True
         self.rebuild_map = True
         self.floor_surf = None
@@ -313,6 +330,8 @@ class App:
         self.imagen_laser = pygame.image.load("./Resources/pistola-laser.png")
         self.imagen_laser = pygame.transform.scale(self.imagen_laser, (20, 20))
 
+        self.imagen_bate = pygame.transform.smoothscale(pygame.image.load("./Resources/batebaseball.png"), (24, 24))
+
         self.imagen_clock = pygame.image.load("./Resources/clock.png")
         self.imagen_clock = pygame.transform.scale(self.imagen_clock, (40, 40))
 
@@ -322,6 +341,22 @@ class App:
         self.font_nivel = pygame.font.SysFont('Arial', 40)
         self.font_vida = pygame.font.SysFont('Arial', 27)
         self.font_fps = pygame.font.SysFont('Arial', 20)
+
+    # Superficies del mundo (mapa y mundo) del tamaño del laberinto, que depende del nivel
+    # (MazeLab.ANCHO_MUNDO x MazeLab.ALTO_MUNDO). Sólo se crean de nuevo si cambia el tamaño.
+    def prepararSuperficiesMundo(self):
+        tamano = (MazeLab.ANCHO_MUNDO, MazeLab.ALTO_MUNDO)
+        if self.mundo is not None and self.mundo.get_size() == tamano:
+            return
+        self.map_surface = pygame.Surface(tamano).convert()
+        # Sin canal alfa: en macOS, con alfa, las capas translúcidas (conos, linterna) lo dejaban a 0
+        # y al copiar el mundo la pantalla entera quedaba transparente (el HUD salía en cuadros).
+        self.mundo = pygame.Surface(tamano, 0, 32, (0xFF0000, 0x00FF00, 0x0000FF, 0))
+        self.superficieConos = None
+
+    # Parte del mundo que se ve en pantalla (con la franja del HUD), en coordenadas del mundo.
+    def vistaCamara(self):
+        return pygame.Rect(self.maze.camaraX, self.maze.camaraY, SCREEN_WIDTH, SCREEN_HEIGHT)
 
     # Prepara el nivel inicial (NIVEL_INICIAL). Si no se puede cargar, usa el laberinto por defecto
     # del código para que el juego arranque igualmente.
@@ -341,6 +376,7 @@ class App:
     # y coloca a los enemigos y al jefe sobre casillas de suelo.
     def prepararNivel(self, nivel=None):
         self.maze = MazeLab.Maze(nivel)
+        self.prepararSuperficiesMundo()
         logging.info("Cargado el escenario")
         self.conexiones = MazeLab.Maze.precalcular_conexiones(
             self.maze.MazeLaberinto,
@@ -365,7 +401,8 @@ class App:
         # Niveles oscuros: sólo se ve lo que ilumina la linterna (código en Luces.py).
         self.oscuridad = nivel.oscuridad if nivel is not None else 0.0
         if self.oscuridad > 0:
-            zonaLaberinto = (0, BIAS, MazeLab.ANCHO_MUNDO, SCREEN_HEIGHT - BIAS)
+            # Sólo se oscurece la parte visible del laberinto: la zona sigue a la cámara (pintarMundo).
+            zonaLaberinto = (0, BIAS, SCREEN_WIDTH, SCREEN_HEIGHT - BIAS)
             self.linterna = Luces.Linterna(zonaLaberinto, opacidad=self.oscuridad)
             self.linterna.apuntar(self.player.orientacion, instantaneo=True)
         else:
@@ -379,6 +416,10 @@ class App:
         )
 
         candidatas = self.casillasInicioEnemigos()
+        # Si el nivel marca dónde empieza el jefe, esa casilla es suya (ningún perro empieza ahí).
+        casillaJefe = self.maze.posicionJefe
+        if casillaJefe is not None:
+            candidatas = [c for c in candidatas if c != casillaJefe]
 
         # Llenar el vector de enemigos (en el centro de su casilla, para que la patrulla
         # pase exactamente por los centros de las casillas).
@@ -394,7 +435,7 @@ class App:
             self.enemigo.conexiones = self.conexiones
             self.enemigo.pasarConexionesIA()
             self.enemigo.kia.asignarZona(self.zonas, self.tiposZona, self.enemigo.casilla)
-            self.enemigo.conoVision = KerberosIA.VisionEnemigo(alcance=ALCANCE_VISION_ENEMIGO, apertura=60)
+            self.enemigo.conoVision = KerberosIA.VisionEnemigo(alcance=self.alcanceVisionEnemigo(), apertura=60)
             self.enemigo.bubble_duration = DURACION_BOCADILLO_ALARMA_MS
             self.enemigo.fade_duration = 1000
             self.enemigosArray.append(self.enemigo)
@@ -405,7 +446,7 @@ class App:
         self.JefeEnemigo.isJefeEnemigo = True
         self.JefeEnemigo.vida = VIDA_JEFE
         self.JefeEnemigo.conoVision = KerberosIA.VisionEnemigo(alcance=ALCANCE_VISION_JEFE, apertura=50)
-        self.JefeEnemigo.casilla = candidatas.pop(0)
+        self.JefeEnemigo.casilla = casillaJefe if casillaJefe is not None else candidatas.pop(0)
         pos = MazeLab.Maze.centroCasilla(self.JefeEnemigo.casilla)
         self.JefeEnemigo.x = pos.x - (self.JefeEnemigo.rect.width // 2)
         self.JefeEnemigo.y = pos.y - (self.JefeEnemigo.rect.height // 2)
@@ -415,6 +456,17 @@ class App:
         self.JefeEnemigo.prev_y = self.JefeEnemigo.y
         self.JefeEnemigo.kia.definirPosicion(pos.x, pos.y)
         self.JefeEnemigo.kia.casilla = self.JefeEnemigo.casilla
+
+    # Cambia la dificultad: se aplica al preparar el siguiente nivel (número de enemigos y su visión)
+    # y desde ya al daño que recibe el jugador.
+    def definirDificultad(self, dificultad):
+        if dificultad not in DIFICULTADES:
+            raise ValueError(f"Dificultad desconocida: {dificultad}")
+        self.dificultad = dificultad
+        self.numEnemigos = DIFICULTADES[dificultad]["enemigos"]
+
+    def alcanceVisionEnemigo(self):
+        return DIFICULTADES[self.dificultad]["vision"] * CASILLA_PIXEL
 
     # Casillas de suelo visibles donde pueden empezar los enemigos, sin repetir y lejos del jugador.
     # Primero las que marca el nivel (perros del JSON) y luego el resto, ambas en orden aleatorio.
@@ -537,7 +589,7 @@ class App:
                             self.continuarPartida()  # sin partida guardada avisa y sigue en el menú
                         elif accion == 'nuevo':
                             self.tocaMenu = False
-                            self.on_execute()
+                            self.pantallaNuevaPartida()
                         elif accion == 'opciones':
                             self.tocaMenu = False
                             self.menuOpciones()
@@ -567,6 +619,118 @@ class App:
 
                 # updates the frames of the game
                 pygame.display.update()
+
+    # ---------- Pantalla de Nuevo Juego ----------
+    # Botones: (y relativa a la mitad de la pantalla, acción). Empezar va justo encima de Dificultad.
+    BOTONES_NUEVA_PARTIDA = [(-60, 'empezar'), (-10, 'dificultad'), (40, 'nivel'), (190, 'volver')]
+    ANCHO_BOTON_NUEVA_PARTIDA = 300
+
+    # Ficheros de nivel que se pueden elegir (Levels/Level_*.json, ordenados).
+    def nivelesDisponibles(self):
+        return [os.path.basename(f) for f in LevelParser(DIR_NIVELES).list_level_files()]
+
+    # Número de nivel que se muestra en el HUD: el del nombre del fichero (Level_3.json -> 3).
+    @staticmethod
+    def numeroDeNivel(fichero):
+        coincidencia = re.fullmatch(r"Level_(\d+)\.json", fichero or "")
+        return int(coincidencia.group(1)) if coincidencia else 0
+
+    # Elemento siguiente (paso=1) o anterior (paso=-1) de una lista, dando la vuelta.
+    @staticmethod
+    def siguienteOpcion(opciones, actual, paso=1):
+        indice = opciones.index(actual) if actual in opciones else -1
+        return opciones[(indice + paso) % len(opciones)]
+
+    def textoBotonNuevaPartida(self, accion):
+        if accion == 'empezar':
+            return 'Empezar'
+        if accion == 'dificultad':
+            return f'Dificultad: {self.dificultad}'
+        if accion == 'nivel':
+            return f'Nivel: {os.path.splitext(self.nivelElegido)[0]}' if self.nivelElegido else 'Nivel: (ninguno)'
+        return 'Volver'
+
+    # Pantalla tras pulsar "Nuevo Juego": elegir dificultad y nivel, y empezar.
+    # Clic (izquierdo) en Dificultad o Nivel pasa a la opción siguiente; clic derecho, a la anterior.
+    # INTRO empieza y ESC vuelve al menú principal.
+    def pantallaNuevaPartida(self):
+        width = self.pantalla.get_width()
+        height = self.pantalla.get_height()
+        ancho = self.ANCHO_BOTON_NUEVA_PARTIDA
+        smallfont = pygame.font.SysFont('Corbel', 35)
+        Titlefont = pygame.font.SysFont('Impact', 150)
+        textTitle = Titlefont.render('Octopussy', True, color_otherorange)
+        subtitulo = smallfont.render('Nuevo Juego', True, color_darkorange)
+
+        niveles = self.nivelesDisponibles()
+        if getattr(self, "nivelElegido", None) not in niveles:
+            self.nivelElegido = NIVEL_INICIAL if NIVEL_INICIAL in niveles else (niveles[0] if niveles else None)
+        dificultades = list(DIFICULTADES)
+
+        def boton(dy):
+            return pygame.Rect(int(width / 2) - ancho // 2, int(height / 2) + dy, ancho, 40)
+
+        while True:
+            for ev in pygame.event.get():
+                if ev.type == pygame.QUIT:
+                    self.salir = True
+                    pygame.quit()
+                    sys.exit()
+                if ev.type == pygame.KEYDOWN:
+                    if ev.key == pygame.K_ESCAPE:
+                        self.menu()
+                    elif ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                        self.empezarPartida(self.nivelElegido, self.dificultad)
+                if ev.type == pygame.MOUSEBUTTONDOWN and ev.button in (1, 3):
+                    paso = -1 if ev.button == 3 else 1
+                    for dy, accion in self.BOTONES_NUEVA_PARTIDA:
+                        if not boton(dy).collidepoint(ev.pos):
+                            continue
+                        logging.info("Nuevo Juego: pulsado '%s'", accion)
+                        if accion == 'empezar':
+                            self.empezarPartida(self.nivelElegido, self.dificultad)
+                        elif accion == 'dificultad':
+                            self.definirDificultad(self.siguienteOpcion(dificultades, self.dificultad, paso))
+                        elif accion == 'nivel' and niveles:
+                            self.nivelElegido = self.siguienteOpcion(niveles, self.nivelElegido, paso)
+                        elif accion == 'volver':
+                            self.menu()
+
+            self.pantalla.fill((60, 25, 60))
+            mouse = pygame.mouse.get_pos()
+            for dy, accion in self.BOTONES_NUEVA_PARTIDA:
+                rect = boton(dy)
+                encima = rect.collidepoint(mouse)
+                if accion == 'volver':
+                    colorBoton = color_overblue if encima else color_darkblue
+                elif accion == 'empezar':
+                    colorBoton = color_darkorange if encima else color_darkgreen
+                else:
+                    colorBoton = color_darkorange if encima else color_dark
+                pygame.draw.rect(self.pantalla, colorBoton, rect)
+                texto = smallfont.render(self.textoBotonNuevaPartida(accion), True, (255, 255, 255))
+                self.pantalla.blit(texto, texto.get_rect(center=rect.center))
+            self.pantalla.blit(textTitle, ((width / 2) - 400, (height / 2) - 400))
+            self.pantalla.blit(subtitulo, subtitulo.get_rect(center=(width // 2, int(height / 2) - 130)))
+            pygame.display.update()
+
+    # Botón Empezar: aplica la dificultad, carga el nivel elegido y empieza la partida.
+    # Si el nivel no se puede cargar avisa y devuelve False (se sigue en la pantalla de Nuevo Juego).
+    def empezarPartida(self, fichero, dificultad):
+        self.definirDificultad(dificultad)
+        try:
+            nivel = LevelParser(DIR_NIVELES).load_by_name(fichero) if fichero else None
+            self.prepararNivel(nivel)
+        except (FileNotFoundError, json.JSONDecodeError, ValueError) as error:
+            logging.error("No se puede cargar el nivel %s: %s", fichero, error)
+            self.dialogoConfirmacion(f"No se puede cargar {fichero}", [str(error)],
+                                     textoSi="Aceptar", textoNo=None)
+            return False
+        self.HeadNivel.definirNumeroNivel(self.numeroDeNivel(fichero))
+        logging.warning("Nueva partida: nivel %s, dificultad %s", fichero, dificultad)
+        self.tocaMenu = False
+        self.on_execute()
+        return True
 
     def menuOpciones(self):
         color = (255, 255, 255)
@@ -893,6 +1057,7 @@ class App:
         return {
             "version": 1,
             "fichero": self.ficheroNivel,
+            "dificultad": self.dificultad,
             "nivel": self.HeadNivel.NumeroNivel,
             "tiempo_ms": pygame.time.get_ticks() - self.tiempo_inicio,
             "vida": self.HeadBarraDeVida.vida,
@@ -900,12 +1065,13 @@ class App:
             "huesos": self.HeadHuesos.NumeroHuesos,
             "jugador": {
                 "x": self.player.x, "y": self.player.y, "orientacion": self.player.orientacion,
-                "municion": self.player.municion,
+                "municion": self.player.municion, "arma": self.player.arma,
                 "objetos": {nombre: bool(getattr(self.player, nombre)) for nombre in OBJETOS_JUGADOR},
             },
             "objetosTocados": sorted(self.casillaObjetosTocados),
             "flagsObjetos": {nombre: bool(getattr(self.maze, nombre)) for nombre in FLAGS_OBJETOS},
             "camara": self.maze.camaraX,
+            "camaraY": self.maze.camaraY,
             "enemigos": [enemigo(e) for e in self.enemigosArray],
             "jefe": enemigo(self.JefeEnemigo),
             "estadisticas": self.estadisticas.estado(),
@@ -942,6 +1108,8 @@ class App:
         nivel = None
         if estado.get("fichero"):
             nivel = LevelParser(DIR_NIVELES).load_by_name(estado["fichero"])
+        # Antes que el nivel: decide cuántos enemigos hay (las partidas antiguas no la guardaban).
+        self.definirDificultad(estado.get("dificultad", DIFICULTAD_POR_DEFECTO))
         self.prepararNivel(nivel)
         self.HeadNivel.definirNumeroNivel(estado["nivel"])
 
@@ -951,6 +1119,7 @@ class App:
         self.player.rect.topleft = (self.player.x, self.player.y)
         self.player.orientacion = datos["orientacion"]
         self.player.municion = datos["municion"]
+        self.player.arma = datos.get("arma", "pistola")     # partidas guardadas antes de elegir arma
         for nombre, valor in datos["objetos"].items():
             setattr(self.player, nombre, valor)
         self.flagInit = False  # no volver a colocar al jugador en la casilla de inicio
@@ -1019,6 +1188,7 @@ class App:
         if ahora - self.ultimaHerida_ms < TIEMPO_INVULNERABLE_MS:
             return False
         self.ultimaHerida_ms = ahora
+        dano = max(1, round(dano * DIFICULTADES[self.dificultad]["dano"]))
         self.HeadBarraDeVida.vida = max(0, self.HeadBarraDeVida.vida - dano)
         self.estadisticas.registrarHerida(dano)
         logging.info("Jugador herido (-%s). Vida: %s", dano, self.HeadBarraDeVida.vida)
@@ -1179,7 +1349,7 @@ class App:
         self.JefeEnemigo.cargarCasillaRecorrido(self.JefeEnemigo.casilla)
 
         # Las puertas cerradas son pared para la IA de los enemigos.
-        casillasPuertasCerradas = {p.casilla for p in self.maze.MazePuertas if not p.abierta}
+        casillasPuertasCerradas = self.casillasPuertasCerradas()
 
         # Resto de enemigos.
         i = 0
@@ -1193,6 +1363,10 @@ class App:
 
         if self.player.flagDisparo == True:
             self.player.balas.update()
+
+        # Bate: avanza la animación del batazo y golpea a quien toque.
+        self.player.bate.actualizar()
+        self.golpesBate()
 
         if self.JefeEnemigo.flagDisparo == True:
             self.JefeEnemigo.balas.update()
@@ -1671,7 +1845,7 @@ class App:
         casilla = MazeLab.Maze.calcularCasilla(*enemigo.rect.center)
         ocupadas = {e.alarmaDestino for e in self.EnemigosGroup if e.alarmaDestino is not None}
         enemigo.kia.casilla = casilla
-        enemigo.kia.casillasBloqueadas = {p.casilla for p in self.maze.MazePuertas if not p.abierta}
+        enemigo.kia.casillasBloqueadas = self.casillasPuertasCerradas()
         mejor, distancia = None, None
         for alarma in self.maze.MazeAlarmas:
             if alarma.encendida(ahora) or alarma in ocupadas:
@@ -1764,7 +1938,7 @@ class App:
     def gritarAlarma(self, enemigo):
         ahora = pygame.time.get_ticks()
         origen = MazeLab.Maze.calcularCasilla(*enemigo.rect.center)
-        puertasCerradas = {p.casilla for p in self.maze.MazePuertas if not p.abierta}
+        puertasCerradas = self.casillasPuertasCerradas()
         alcanzadas = KerberosIA.propagarSonido(origen, self.conexiones, puertasCerradas)
         oyentes = []
         for otro in self.EnemigosGroup:
@@ -1777,27 +1951,75 @@ class App:
 
     # Conos de visión de los enemigos vivos, translúcidos: amarillo (normal), naranja (alerta), rojo (alarma).
     def pintarConosVision(self):
-        if self.superficieConos is None or self.superficieConos.get_size() != self.pantalla.get_size():
-            self.superficieConos = pygame.Surface(self.pantalla.get_size(), pygame.SRCALPHA)
+        # La capa es del tamaño de la pantalla y se coloca donde mira la cámara: en un nivel grande
+        # no se rellena y copia el mundo entero en cada frame.
+        vista = self.vistaCamara()
+        if self.superficieConos is None or self.superficieConos.get_size() != vista.size:
+            self.superficieConos = pygame.Surface(vista.size, pygame.SRCALPHA)
         self.superficieConos.fill((0, 0, 0, 0))
         for enemigo in self.EnemigosGroup:
-            poligono = enemigo.conoVision.poligono()
+            poligono = [(x - vista.x, y - vista.y) for x, y in enemigo.conoVision.poligono()]
             if len(poligono) >= 3:
                 color = {KerberosIA.ESTADO_ALARMA: COLOR_CONO_ALARMA,
                          KerberosIA.ESTADO_ALERTA: COLOR_CONO_ALERTA}.get(enemigo.kia.estado, COLOR_CONO_VISION)
                 pygame.draw.polygon(self.superficieConos, color, poligono)
-        self.pantalla.blit(self.superficieConos, (0, 0))
+        self.pantalla.blit(self.superficieConos, vista.topleft)
     
+    # Barra espaciadora: dispara si quedan balas; si no, batazo con el bate.
+    def accionJugador(self):
+        if self.player.usaBate():
+            if self.player.batazo():
+                logging.info('¡Batazo del jugador!')
+            return
+        logging.info('¡Disparo jugador!')
+        if self.player.disparo():
+            self.estadisticas.registrarDisparo()
+            self.hacerRuido(self.player.rect.center)  # el disparo se oye
+
+    # Durante la parte del batazo que golpea, el bate hiere a los enemigos que toca (a cada uno una
+    # vez por batazo). No atraviesa paredes ni puertas cerradas. Golpear a un enemigo lo alerta.
+    def golpesBate(self):
+        bate = self.player.bate
+        if not bate.golpea():
+            return []
+        centro = self.player.rect.center
+        puntos = bate.puntos(centro, self.player.orientacion)
+        cerca = pygame.Rect(0, 0, 4 * CASILLA_PIXEL, 4 * CASILLA_PIXEL)
+        cerca.center = centro
+        obstaculos = [p.rect for p in self.maze.MazeParedes if cerca.colliderect(p.rect)]
+        obstaculos += [p.rect for p in self.maze.MazePuertas if not p.abierta and cerca.colliderect(p.rect)]
+        golpeados = []
+        ahora = pygame.time.get_ticks()
+        for enemigo in list(self.EnemigosGroup):
+            if enemigo in bate.golpeados:
+                continue
+            punto = next((p for p in puntos if enemigo.rect.collidepoint(p)), None)
+            if punto is None or any(r.clipline(centro, punto) for r in obstaculos):
+                continue
+            bate.golpeados.add(enemigo)
+            golpeados.append(enemigo)
+            muerto = enemigo.recibirDisparo(DANO_BATE)
+            logging.info("Batazo a un enemigo en (%s, %s)%s", enemigo.x, enemigo.y, " y muere" if muerto else "")
+            if muerto:
+                self.HeadPuntuacion.puntos += PUNTOS_JEFE if enemigo.isJefeEnemigo else PUNTOS_ENEMIGO
+            elif enemigo.kia.verJugador(ahora):
+                self.darAlarma(enemigo)
+        return golpeados
+
+    # Casillas de las puertas cerradas (una puerta puede ocupar 2 o 3): son pared para la IA y el sonido.
+    def casillasPuertasCerradas(self):
+        return {c for p in self.maze.MazePuertas if not p.abierta for c in p.casillas}
+
     # Puerta que el jugador tiene a mano: la de su casilla o la de una casilla contigua
-    # (arriba, abajo, izquierda o derecha). Si hay varias, la más cercana. None si no hay ninguna.
+    # (arriba, abajo, izquierda o derecha) de cualquiera de sus casillas. Si hay varias, la más cercana. None si no hay ninguna.
     def puertaCercana(self):
         centro = pygame.math.Vector2(self.player.x + self.player.rect.width // 2,
                                      self.player.y + self.player.rect.height // 2)
         casilla = MazeLab.Maze.calcularCasilla(centro.x, centro.y)
         columna, fila = casilla % MazeLab.NUM_CASILLAS_H, casilla // MazeLab.NUM_CASILLAS_H
         cercanas = [puerta for puerta in self.maze.MazePuertas
-                    if abs(puerta.casilla % MazeLab.NUM_CASILLAS_H - columna)
-                    + abs(puerta.casilla // MazeLab.NUM_CASILLAS_H - fila) <= 1]
+                    if any(abs(c % MazeLab.NUM_CASILLAS_H - columna) + abs(c // MazeLab.NUM_CASILLAS_H - fila) <= 1
+                           for c in puerta.casillas)]
         if not cercanas:
             return None
         return min(cercanas, key=lambda puerta: centro.distance_to(puerta.rect.center))
@@ -1847,8 +2069,10 @@ class App:
             self.rebuildMap()
             self.rebuild_map = False
 
-        # Dibujar mapa ya preparado
-        self.pantalla.blit(self.map_surface, (0,0))
+        # Dibujar mapa ya preparado (sólo la parte que se ve)
+        vista = self.vistaCamara()
+        self.pantalla.blit(self.map_surface, (vista.x, 0), (vista.x, 0, vista.width, BIAS))   # franja del HUD
+        self.pantalla.blit(self.map_surface, vista.topleft, vista)
 
         for puerta in self.maze.MazePuertas:
             puerta.draw(self.pantalla)
@@ -1899,6 +2123,7 @@ class App:
             self.pantalla.blit(self._jugador, (self.player.x, self.player.y))
         else:
             self.pantalla.blit(self._jugador, (self.player.x, self.player.y))
+        self.pintarArma()
 
         if self.pintaRectángulos == True:
             pygame.draw.rect(self.pantalla, (0, 255, 0), self.player.rect, 2)
@@ -1984,10 +2209,21 @@ class App:
             obstaculos = [s.rect for s in self.maze.MazeParedes]
             obstaculos += [s.rect for s in self.EnemigosGroup]
             obstaculos += [p.rect for p in self.maze.MazePuertas]
+            vista = self.vistaCamara()
+            self.linterna.zona.topleft = (vista.x, vista.y + BIAS)   # la oscuridad cubre lo que se ve
             self.linterna.dibujar(self.pantalla, self.player.rect.center, obstaculos)
 
         # Haces de las alarmas encendidas, por encima de todo (también de la oscuridad).
         self.pintarHacesAlarmas(pygame.time.get_ticks())
+
+    # El arma en las manos del jugador: el bate (elegido, sin balas o mientras termina un batazo) o
+    # la pistola, pegada al cuerpo.
+    def pintarArma(self):
+        centro = (self.player.x + self.player.rect.width // 2, self.player.y + self.player.rect.height // 2)
+        if self.player.usaBate() or self.player.bate.activo:
+            self.player.bate.dibujar(self.pantalla, centro, self.player.orientacion)
+        else:
+            self.player.pistolaMano.dibujar(self.pantalla, centro, self.player.orientacion)
 
     # Parpadeo rojo del jugador y de los enemigos tras un choque (también en el mundo).
     def pintarEfectoRojo(self):
@@ -2024,7 +2260,10 @@ class App:
                 self.pintarEfectoRojo()
             finally:
                 self.pantalla = pantallaReal
-            self.pantalla.blit(self.mundo, (-self.maze.camaraX, 0))
+            # Franja del HUD (arriba) y, debajo, la parte del laberinto que enfoca la cámara.
+            vista = self.vistaCamara()
+            self.pantalla.blit(self.mundo, (0, 0), (vista.x, 0, SCREEN_WIDTH, BIAS))
+            self.pantalla.blit(self.mundo, (0, BIAS), (vista.x, vista.y + BIAS, SCREEN_WIDTH, SCREEN_HEIGHT - BIAS))
 
         self.iteracion += 1
 
@@ -2039,6 +2278,8 @@ class App:
         self.HeadReloj.conversionTexto()
         self.HeadPuntuacion.conversionTexto()
         self.HeadGunAmmo.conversionTexto()
+        if self.player.usaBate():
+            self.HeadGunAmmo.textoArma, self.HeadGunAmmo.textoMunicion = "Bate", "-"
         self.HeadHuesos.conversionTexto()
 
         # Pinto los valores del HUB o cabecera de valores.
@@ -2059,6 +2300,9 @@ class App:
 
         if self.player.laser:
             self.pantalla.blit(self.imagen_laser, (780, 110))
+
+        # El bate siempre está: es el arma cuando se acaban las balas.
+        self.pantalla.blit(self.imagen_bate, (815, 108))
 
         # Puntuación - OPTIMIZADO: usar fuente precargada
         puntos_text = self.font_hud.render(f"Puntos: {self.HeadPuntuacion.textoPuntos}", True, (255, 255, 0))
@@ -2184,12 +2428,13 @@ class App:
                         self.movimiento = True
                         logging.info('¡¡¡ Pulsado flecha ABAJO !!!')
                         self.player.moveDown()
+                    if event.key in (pygame.K_1, pygame.K_KP1):
+                        self.player.seleccionarArma("bate")
+                    if event.key in (pygame.K_2, pygame.K_KP2):
+                        self.player.seleccionarArma("pistola")
                     if event.key == pygame.K_SPACE:
                         logging.info('¡¡¡ BARRA ESPACIADORA !!!')
-                        logging.info('¡Disparo jugador!')
-                        if self.player.disparo():
-                            self.estadisticas.registrarDisparo()
-                            self.hacerRuido(self.player.rect.center)  # el disparo se oye
+                        self.accionJugador()
                     if event.key == pygame.K_RETURN:
                         logging.info('¡¡¡ INTRO !!!')
                         self.JefeEnemigo.alarma = True
@@ -2304,12 +2549,14 @@ class App:
 
 
 if __name__ == "__main__":
-    os.makedirs("./log", exist_ok=True)  # la carpeta log/ no está en git: se crea al arrancar
-    logging.basicConfig(filename="./log/squidcastle.log", level=logging.WARNING,
-    format='%(asctime)s.%(msecs)03d %(levelname)s %(module)s - %(funcName)s: %(message)s',datefmt='%Y-%m-%d %H:%M:%S')
-    logging.warning("Inicio LaberintoPy!!!")
+    # Log: un fichero por día (squidcastle_YYYYMMDD.log) y sólo los 10 últimos, ver registro.py.
+    # Va a la carpeta de datos (DIR_DATOS/log), que se crea al arrancar.
+    registro.configurar_log(DIR_LOG)
+    logging.warning("Inicio LaberintoPy!!! Datos en %s", DIR_DATOS)
+    registro.limpiar_logs_antiguos(DIR_LOG)
+    rutas.preparar_carpeta_datos(DIR_DATOS, RUTA_BD_INICIAL)
 
-    sqliteConnection = sqlite3.connect("./DB/tutorial.db")
+    sqliteConnection = sqlite3.connect(RUTA_BD)
     cursor = sqliteConnection.cursor()
     logging.info("Successfully Connected to SQLite")
 

@@ -24,7 +24,8 @@ venv2/bin/python -m pip install -r requirements.txt
 venv2/bin/python Code/Laberinto.py
 ```
 Funciona igual lanzándolo desde la raíz del proyecto, desde `Code/` o desde PyCharm: al arrancar, el juego
-se sitúa en la raíz del proyecto para encontrar `Resources/`, `Levels/`, `DB/` y `log/`.
+se sitúa en la raíz del proyecto para encontrar `Resources/` y `Levels/`. El log y la base de datos van a la
+carpeta de datos del sistema (ver «Base de datos y log»).
 
 ### Tests
 ```bash
@@ -47,7 +48,8 @@ alcanzable, objetos sobre suelo, una salida, niveles repetidos…
 | Tecla | Acción |
 |---|---|
 | ← ↑ → ↓ | Mover al jugador |
-| ESPACIO | Disparar |
+| ESPACIO | Disparar con la pistola o batazo con el bate (sin balas, siempre el bate) |
+| 1 / 2 | Elegir el bate / la pistola (el jugador lleva en la mano el arma elegida) |
 | P | Pausa |
 | S | Música on/off |
 | ESC | Guardar la partida y salir |
@@ -119,7 +121,7 @@ flowchart TD
     LAB --> SON[Sonido.py]
     PL --> IA[KerberosIA.py<br/>IA: BFS, patrulla por zonas]
     MAZE --> LP[levels_parser.py<br/>carga y analiza Levels/*.json]
-    EST --> BD[(DB/tutorial.db)]
+    EST --> BD[(OctoMaze.db)]
     PAR --> BD
 ```
 
@@ -147,13 +149,14 @@ flowchart TD
 | Bala enemiga | −10 de vida |
 | Tras una herida | 1 s sin recibir otra |
 | Balas para matar | 2 a un enemigo (+50 puntos), 4 al jefe (+200 puntos) |
+| Bate (sin balas) | Un batazo quita lo mismo que una bala: 2 a un enemigo, 4 al jefe. Golpea en arco delante del jugador, no atraviesa paredes ni puertas cerradas y alerta al enemigo golpeado |
 | Hueso / pila de huesos | +10 puntos / +50 puntos y 10 huesos |
 | Moneda de oro | +100 puntos |
 | Botiquín | +30 de vida |
 | Vida a 0 | GAME OVER |
 | Tocar la bandera de salida | Nivel completado |
 
-Los valores de combate son constantes al principio de `Laberinto.py` (`DANO_ENEMIGO`, `DANO_BALA_JUGADOR`,
+Los valores de combate son constantes al principio de `Laberinto.py` (`DANO_ENEMIGO`, `DANO_BALA_JUGADOR`, `DANO_BATE`,
 `VIDA_JEFE`…).
 
 ### Enemigos
@@ -190,7 +193,7 @@ capas recortadas a 3×2 para que se lea; en el fichero real tienen `width` × `h
   "oscuridad": 0.9,
   "layers": [
     {"name": "Background", "tiles": [[2, 2, 2], [2, 1, 2]]},
-    {"name": "Objects",    "tiles": [[0, 0, 0], [0, 3, 0]]}
+    {"name": "Objects",    "tiles": [[2, 2, 2], [2, 3, 2]]}
   ]
 }
 ```
@@ -198,13 +201,36 @@ capas recortadas a 3×2 para que se lea; en el fichero real tienen `width` × `h
 - Los números de `tiles` son la posición en `tileNames` **empezando en 1** (0 = vacío):
   1 `Floor` suelo, 2 `Wall` pared, 3 `Bone` hueso, 4 `DogDown1` posición de enemigo, 5 `Exit` salida.
 - `Background`: suelo y paredes. `Objects`: huesos, posibles posiciones de enemigos y la salida.
+  `Objects` repite además el fondo: `Wall` en cada pared y `Floor` en cada suelo sin objeto (nunca 0).
+  Así no se pueden poner objetos sobre paredes y sirve de doble chequeo: el juego avisa si alguna
+  casilla de `Objects` no coincide con el fondo.
+- `Door` (puerta): 2 o 3 casillas de puerta seguidas, en fila o en columna, son una sola puerta para
+  pasillos de 2 o 3 casillas de ancho (una hoja que las cruza y se abre entera con `D` desde cualquiera
+  de ellas). Más de 3 seguidas se parten en puertas de 3 y el juego avisa al cargar el nivel.
+- `Boss` (opcional): casilla donde empieza el jefe enemigo (uno por nivel). Si el nivel no lo marca, el
+  juego lo coloca al azar como a los perros.
 - `playerSpawnX/Y`: casilla de inicio del jugador (columna, fila).
 - `oscuridad` (opcional, 0-1): nivel oscuro; sólo se ve el haz de la linterna. `Level_2` es oscuro (90 %).
-- Tamaño máximo: 40×27 casillas. Si cabe, el nivel se rodea de un marco de paredes.
+- Tamaño máximo: 64×64 casillas (con scroll horizontal y vertical). Si cabe en 40×27, el nivel se
+  rodea de un marco de paredes.
 
 ---
 
-## Base de datos (`DB/tutorial.db`)
+## Base de datos y log
+
+El juego guarda sus datos fuera del proyecto, en la carpeta de datos del sistema (`Code/rutas.py`):
+
+| Sistema | Carpeta |
+|---|---|
+| macOS | `~/Library/Application Support/com.SkullWithGasMask/OctopusMaze` |
+| iOS | `Library/Application Support/com.SkullWithGasMask/OctopusMaze` dentro del contenedor privado de la app |
+| Windows | `%APPDATA%\com.SkullWithGasMask\OctopusMaze` |
+| Linux | `~/.local/share/com.SkullWithGasMask/OctopusMaze` |
+
+Dentro están `OctoMaze.db` (SQLite) y `log/` (`squidcastle_YYYYMMDD.log`, uno por día y sólo los 10 últimos).
+La primera vez se copia `DB/OctoMaze.db` del proyecto para conservar partidas y estadísticas. Con la variable
+de entorno `OCTOPUSMAZE_DATOS` se puede usar otra carpeta.
+
 
 | Tabla | Contenido |
 |---|---|
@@ -225,8 +251,7 @@ LaberintoPython/
 │   └── Pruebas/      prototipos y ejemplos sueltos (no forman parte del juego)
 ├── Levels/           niveles en JSON
 ├── Resources/        imágenes, iconos y sonidos
-├── DB/tutorial.db    base de datos SQLite
-├── log/              registro del juego (squidcastle.log), se crea al arrancar
+├── DB/OctoMaze.db    base de datos inicial (se copia a la carpeta de datos la primera vez)
 ├── tests/            tests de pytest
 ├── Historico-SVN/    versiones antiguas
 ├── requirements.txt

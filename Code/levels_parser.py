@@ -23,6 +23,37 @@ OBJETOS_NIVEL = {
     "Alarm": 16,        # luz de alarma
     "Door": 33,         # puerta
 }
+# Jefe enemigo: casilla donde empieza (uno por nivel; si no hay, el juego elige una al azar).
+JEFE = "Boss"
+# Tiles del fondo. En la capa Objects marcan las casillas sin objeto (y deben coincidir con el fondo).
+BASES = ("Floor", "Wall")
+# Una puerta puede ocupar 1, 2 o 3 casillas seguidas (para pasillos de 2 o 3 casillas de ancho).
+MAX_CASILLAS_PUERTA = 3
+
+
+# Tramos de puertas seguidas: [[(x, y), ...], ...]. Las casillas de puerta contiguas en una fila
+# forman un tramo horizontal (de izquierda a derecha); si no, las contiguas en una columna forman
+# uno vertical (de arriba abajo); una puerta suelta es un tramo de 1. Los tramos no se limitan aquí.
+def tramosPuertas(casillas) -> List[List[tuple]]:
+    pendientes = set(casillas)
+    tramos = []
+    for x, y in sorted(pendientes, key=lambda p: (p[1], p[0])):
+        if (x, y) not in pendientes:
+            continue
+        paso = (1, 0) if (x + 1, y) in pendientes else (0, 1)
+        tramo = [(x, y)]
+        while (tramo[-1][0] + paso[0], tramo[-1][1] + paso[1]) in pendientes:
+            tramo.append((tramo[-1][0] + paso[0], tramo[-1][1] + paso[1]))
+        pendientes -= set(tramo)
+        tramos.append(tramo)
+    return tramos
+
+
+# Puertas del nivel: cada una es la lista de sus casillas (1 a MAX_CASILLAS_PUERTA). Un tramo más
+# largo se parte en puertas de 3 (el análisis del nivel avisa).
+def agruparPuertas(casillas) -> List[List[tuple]]:
+    return [tramo[i:i + MAX_CASILLAS_PUERTA] for tramo in tramosPuertas(casillas)
+            for i in range(0, len(tramo), MAX_CASILLAS_PUERTA)]
 
 
 @dataclass
@@ -109,6 +140,9 @@ class LevelData:
     # Los ids de tile empiezan en 1 y apuntan a tileNames (0 = vacío):
     # 1 Floor, 2 Wall, 3 Bone, 4 DogDown1, 5 Exit... Los objetos que se
     # pueden poner en la capa Objects están en OBJETOS_NIVEL.
+    # La capa Objects repite también el fondo: Wall en las paredes y, en el suelo, Floor o
+    # el objeto de la casilla. Así no se pueden poner objetos en paredes y se comprueba dos
+    # veces que el fondo es el que se quería (ver analizar).
     # ----------------------------------------------------------------
     def tile_name(self, tile_id: int) -> Optional[str]:
         if 1 <= tile_id <= len(self.tileNames):
@@ -148,13 +182,17 @@ class LevelData:
         return sorted(zonas, reverse=True)
 
     def objetos(self) -> Dict[str, List[tuple]]:
-        # {nombre: [(x, y), ...]} de la capa Objects.
+        # {nombre: [(x, y), ...]} de la capa Objects. Floor y Wall no son objetos (repiten el fondo).
         resultado: Dict[str, List[tuple]] = {}
         for y, x, tile_id in self.tiles_iter("Objects"):
-            if tile_id:
+            if tile_id and self.tile_name(tile_id) not in BASES:
                 nombre = self.tile_name(tile_id) or f"id {tile_id}"
                 resultado.setdefault(nombre, []).append((x, y))
         return resultado
+
+    def puertas(self) -> List[List[tuple]]:
+        # Una entrada por puerta (2 o 3 puertas seguidas son una sola), con sus casillas.
+        return agruparPuertas(self.objetos().get("Door", []))
 
     def analizar(self) -> List[str]:
         # Devuelve la lista de problemas encontrados (vacía si el nivel tiene sentido).
@@ -198,17 +236,15 @@ class LevelData:
         if borde:
             problemas.append(f"El borde no está cerrado: {len(borde)} casillas de suelo en el borde del mapa")
 
+        problemas += self.comprobarObjectsConFondo()
+
         objetos = self.objetos()
         for nombre, posiciones in sorted(objetos.items()):
-            if nombre == "Floor":
-                problemas.append(f"La capa Objects contiene {len(posiciones)} tile 'Floor' "
-                                 f"(no es un objeto) en {posiciones}")
-                continue
             if nombre.startswith("id "):
                 problemas.append(f"La capa Objects usa un {nombre} que no existe en tileNames")
-            elif nombre not in OBJETOS_NIVEL and not nombre.startswith("Dog"):
+            elif nombre not in OBJETOS_NIVEL and nombre != JEFE and not nombre.startswith("Dog"):
                 problemas.append(f"La capa Objects usa '{nombre}', que no es un objeto conocido "
-                                 f"({', '.join(sorted(OBJETOS_NIVEL))} o Dog...)")
+                                 f"({', '.join(sorted(OBJETOS_NIVEL))}, {JEFE} o Dog...)")
             en_pared = [p for p in posiciones if p not in suelo]
             if en_pared:
                 problemas.append(f"{len(en_pared)} de {len(posiciones)} '{nombre}' están sobre una pared")
@@ -216,11 +252,43 @@ class LevelData:
             if inalcanzables and alcanzables:
                 problemas.append(f"{len(inalcanzables)} '{nombre}' no se pueden alcanzar")
 
+        largos = [t for t in tramosPuertas(objetos.get("Door", [])) if len(t) > MAX_CASILLAS_PUERTA]
+        if largos:
+            x, y = largos[0][0]
+            problemas.append(f"{len(largos)} puerta(s) de más de {MAX_CASILLAS_PUERTA} casillas seguidas "
+                             f"(la primera, de {len(largos[0])} en ({x}, {y})); se parten en puertas de "
+                             f"{MAX_CASILLAS_PUERTA}")
+
+        jefes = objetos.get(JEFE, [])
+        if len(jefes) > 1:
+            problemas.append(f"El nivel tiene {len(jefes)} jefes ('{JEFE}'); sólo se usa el primero")
+
         salidas = objetos.get("Exit", [])
         if not salidas:
             problemas.append("El nivel no tiene salida ('Exit')")
         elif len(salidas) > 1:
             problemas.append(f"El nivel tiene {len(salidas)} salidas")
+        return problemas
+
+    def comprobarObjectsConFondo(self) -> List[str]:
+        # Doble chequeo: en cada casilla, Objects debe decir Wall si el fondo es pared, y Floor
+        # (o un objeto) si es suelo. Un objeto sobre pared lo avisa analizar() aparte.
+        vacias, distintas = [], []
+        for y, x, tile_id in self.tiles_iter("Objects"):
+            nombre = self.tile_name(tile_id) if tile_id else None
+            if not tile_id:
+                vacias.append((x, y))
+            elif nombre in BASES and nombre != ("Floor" if self.es_suelo(x, y) else "Wall"):
+                distintas.append((x, y, nombre))
+        problemas = []
+        if vacias:
+            problemas.append(f"La capa Objects tiene {len(vacias)} casilla(s) vacías (0); deben llevar "
+                             f"Floor, Wall o un objeto. La primera, {vacias[0]}")
+        if distintas:
+            x, y, nombre = distintas[0]
+            fondo = self.tile_name(self.get_tile("Background", x, y) or 0)
+            problemas.append(f"La capa Objects no coincide con el fondo en {len(distintas)} casilla(s). "
+                             f"La primera, ({x}, {y}): Objects dice {nombre} y el fondo {fondo}")
         return problemas
 
     def mismo_mapa(self, otro: "LevelData") -> bool:
