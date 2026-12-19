@@ -12,7 +12,7 @@ from pygame.locals import *
 
 import json
 from plyer import notification
-from levels_parser import LevelParser, OBJETOS_NIVEL
+from levels_parser import JEFE, LevelParser, OBJETOS_NIVEL, agruparPuertas
 import Luces
 
 # -----------
@@ -23,10 +23,28 @@ SCREEN_WIDTH = 864
 SCREEN_HEIGHT = 1000
 BIAS = 136
 CASILLA_PIXEL = 32
-NUM_CASILLAS_H = 40
-NUM_CASILLAS_VERTI = 27
-NUM_CASILLAS_CAMARA = 27
-ANCHO_MUNDO = NUM_CASILLAS_H * CASILLA_PIXEL   # ancho del laberinto completo en píxeles (40 casillas)
+# Rejilla del laberinto: como mínimo 40x27 casillas (el laberinto por defecto y los niveles
+# pequeños); un nivel más grande la amplía hasta MAX_CASILLAS_H x MAX_CASILLAS_VERTI (ver definirRejilla).
+REJILLA_MINIMA_H = 40
+REJILLA_MINIMA_VERTI = 27
+MAX_CASILLAS_H = 64
+MAX_CASILLAS_VERTI = 64
+NUM_CASILLAS_H = REJILLA_MINIMA_H
+NUM_CASILLAS_VERTI = REJILLA_MINIMA_VERTI
+NUM_CASILLAS_CAMARA = 27                       # columnas que se ven a la vez
+FILAS_CAMARA = (SCREEN_HEIGHT - BIAS) // CASILLA_PIXEL   # filas que se ven a la vez (27)
+ANCHO_MUNDO = NUM_CASILLAS_H * CASILLA_PIXEL   # ancho del laberinto completo en píxeles
+ALTO_MUNDO = BIAS + NUM_CASILLAS_VERTI * CASILLA_PIXEL   # alto del mundo (HUD + laberinto) en píxeles
+
+
+# Cambia el tamaño de la rejilla (casillas) y del mundo (píxeles). Las casillas se numeran
+# fila * NUM_CASILLAS_H + columna en todo el juego, así que se lee siempre como MazeLab.NUM_CASILLAS_H.
+def definirRejilla(ancho, alto):
+    global NUM_CASILLAS_H, NUM_CASILLAS_VERTI, ANCHO_MUNDO, ALTO_MUNDO
+    NUM_CASILLAS_H, NUM_CASILLAS_VERTI = ancho, alto
+    ANCHO_MUNDO = ancho * CASILLA_PIXEL
+    ALTO_MUNDO = BIAS + alto * CASILLA_PIXEL
+    Maze.M, Maze.N = ancho, alto
 # Código de mazeDataExtra de la luz de alarma ("Alarm" en los niveles JSON).
 CODIGO_ALARMA = OBJETOS_NIVEL["Alarm"]
 MARGEN_CAMARA = 4 * CASILLA_PIXEL              # la cámara se mueve si el jugador se acerca tanto al borde
@@ -63,8 +81,10 @@ class Maze:
     M = NUM_CASILLAS_H
     N = NUM_CASILLAS_VERTI
 
-    # Cámara horizontal: x del mundo que se ve en el borde izquierdo de la pantalla.
+    # Cámara: x del mundo que se ve en el borde izquierdo de la pantalla y desplazamiento vertical
+    # (camaraY = 0: se ve la primera fila del laberinto justo debajo del HUD).
     camaraX = 0
+    camaraY = 0
     camaraFija = False  # True si todo el suelo cabe en pantalla: la cámara no se desplaza.
 
     posicionInitJugador = int = 0
@@ -137,11 +157,16 @@ class Maze:
     ObjetosNoPintar = []
 
     def __init__(self, nivel=None):
+        # El laberinto por defecto mide 40x27; cargarNivel la amplía si el nivel es más grande.
+        if nivel is None:
+            definirRejilla(REJILLA_MINIMA_H, REJILLA_MINIMA_VERTI)
         self.M = NUM_CASILLAS_H
         self.N = NUM_CASILLAS_VERTI
+        self.camaraX = self.camaraY = 0
 
         # Casillas donde el nivel sitúa enemigos (vacía con el laberinto por defecto).
         self.posicionesEnemigos = []
+        self.posicionJefe = None        # casilla del jefe si el nivel la marca ('Boss')
 
         self.maze = [
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -218,8 +243,12 @@ class Maze:
     # El nivel se coloca dentro de la rejilla de NUM_CASILLAS_H x NUM_CASILLAS_VERTI,
     # desplazado una casilla si cabe, para que quede rodeado de paredes aunque su borde esté abierto.
     def cargarNivel(self, nivel):
-        if nivel.width > self.M or nivel.height > self.N:
-            raise ValueError(f"El nivel mide {nivel.width}x{nivel.height}; el máximo es {self.M}x{self.N}")
+        if nivel.width > MAX_CASILLAS_H or nivel.height > MAX_CASILLAS_VERTI:
+            raise ValueError(f"El nivel mide {nivel.width}x{nivel.height}; "
+                             f"el máximo es {MAX_CASILLAS_H}x{MAX_CASILLAS_VERTI}")
+        # La rejilla crece con el nivel (nunca baja de 40x27, como hasta ahora).
+        definirRejilla(max(REJILLA_MINIMA_H, nivel.width), max(REJILLA_MINIMA_VERTI, nivel.height))
+        self.M, self.N = NUM_CASILLAS_H, NUM_CASILLAS_VERTI
 
         ox = 1 if nivel.width + 2 <= self.M else 0
         oy = 1 if nivel.height + 2 <= self.N else 0
@@ -228,6 +257,7 @@ class Maze:
         self.maze = [0] * (self.M * self.N)
         self.mazeDataExtra = [0] * (self.M * self.N)
         self.posicionesEnemigos = []
+        self.posicionJefe = None        # casilla del jefe si el nivel la marca ('Boss')
 
         def casilla(x, y):
             return (y + oy) * self.M + (x + ox)
@@ -247,6 +277,8 @@ class Maze:
                     self.mazeDataExtra[c] = OBJETOS_NIVEL[nombre]
                 elif nombre.startswith("Dog"):
                     self.posicionesEnemigos.append(c)
+                elif nombre == JEFE and self.posicionJefe is None:
+                    self.posicionJefe = c
 
         # Si todo el suelo está en las columnas visibles no hace falta desplazar la cámara.
         columnas = [c % self.M for c, v in enumerate(self.maze) if v == 1]
@@ -281,6 +313,27 @@ class Maze:
     def addText(self, texto, x, y):
         self.font = pygame.font.SysFont('Arial', 25)
         self.font.render(texto, True, (255, 0, 0))
+
+    # Puerta que ocupa las casillas 'grupo' [(x, y), ...] (1 a 3, en fila o en columna). La bisagra va
+    # en el lado que toca la pared y, cerrada, la hoja cruza las casillas por la mitad:
+    #  - orientación 4 (hoja horizontal, cierra un pasillo vertical): bisagra a media altura del lado
+    #    izquierdo de la primera casilla.
+    #  - orientación 1 (hoja vertical, cierra un pasillo horizontal): bisagra en mitad del lado de
+    #    arriba de la primera casilla.
+    def crearPuerta(self, grupo):
+        bx, by = grupo[0]
+        casillas = [x + y * self.M for x, y in grupo]
+        if len(grupo) > 1:
+            orientacion = 4 if grupo[1][1] == by else 1
+        elif not self.esAlcanzableCasilla(casillas[0] - 1) and not self.esAlcanzableCasilla(casillas[0] + 1):
+            orientacion = 4
+        else:
+            orientacion = 1
+        if orientacion == 4:
+            pivot_x, pivot_y = bx * CASILLA_PIXEL, by * CASILLA_PIXEL + CASILLA_PIXEL // 2 + BIAS
+        else:
+            pivot_x, pivot_y = bx * CASILLA_PIXEL + CASILLA_PIXEL // 2, by * CASILLA_PIXEL + BIAS
+        return Puerta(pivot_x, pivot_y, orientacion, casillas[0], casillas=casillas)
 
     def draw(self, display_surf, image_surf, w_surf, casillasObjetos={}):
         bx = 0
@@ -431,37 +484,20 @@ class Maze:
                     kasylla, (bx * CASILLA_PIXEL, by * CASILLA_PIXEL + BIAS, CASILLA_PIXEL, CASILLA_PIXEL))
                 self.MazeAlarmas.append(alarma)
 
-            # Puerta/s
-            #------------------------
-            if self.mazeDataExtra[bx + (by * self.M)] == 33:
-                kasylla = bx + (by * self.M)
-
-                # Determinar orientación. La bisagra va en el centro del lado de la casilla que
-                # toca la pared y, cerrada, la hoja cruza la casilla por la mitad.
-                if not self.esAlcanzableCasilla(kasylla - 1) and \
-                   not self.esAlcanzableCasilla(kasylla + 1):
-
-                    # Pasillo vertical: bisagra a media altura del lado izquierdo, hoja horizontal.
-                    orientacion = 4
-                    pivot_x = bx * CASILLA_PIXEL
-                    pivot_y = by * CASILLA_PIXEL + CASILLA_PIXEL // 2 + BIAS
-                else:
-                    # Pasillo horizontal: bisagra en mitad del lado de arriba, hoja vertical.
-                    orientacion = 1
-                    pivot_x = bx * CASILLA_PIXEL + CASILLA_PIXEL // 2
-                    pivot_y = by * CASILLA_PIXEL + BIAS
-                self.posicionPuerta.append((kasylla, orientacion))
-
-                puerta = Puerta(pivot_x, pivot_y, orientacion, kasylla)
-                if kasylla in estadoPuertas:
-                    puerta.abierta, puerta.angle = estadoPuertas[kasylla]
-                    puerta.rotar()
-                self.MazePuertas.add(puerta)
-
             bx = bx + 1
             if bx > self.M - 1:
                 bx = 0
                 by = by + 1
+
+        # Puertas: 2 o 3 casillas de puerta seguidas son una sola puerta (pasillos anchos).
+        celdasPuerta = {(i % self.M, i // self.M) for i, valor in enumerate(self.mazeDataExtra) if valor == 33}
+        for grupo in agruparPuertas(celdasPuerta):
+            puerta = self.crearPuerta(grupo)
+            self.posicionPuerta.append((puerta.casilla, puerta.orientacion))
+            if puerta.casilla in estadoPuertas:
+                puerta.abierta, puerta.angle = estadoPuertas[puerta.casilla]
+                puerta.rotar()
+            self.MazePuertas.add(puerta)
 
         for texto, posicionTexto in numerosCasilla:
             display_surf.blit(xfont.render(texto, True, (255, 0, 0)), posicionTexto)
@@ -486,9 +522,27 @@ class Maze:
     # La cámara sigue al jugador (posicionX = x del jugador en el mundo): se desplaza cuando se
     # acerca a MARGEN_CAMARA del borde de la pantalla, sin salirse del laberinto. Devuelve camaraX.
     def moverCamara(self, posicionX, posicionY=None):
+        # Horizontal (camaraFija: todo el suelo cabe en las columnas visibles).
         if self.camaraFija:
             self.camaraX = 0
-            return self.camaraX
+        else:
+            enPantalla = posicionX - self.camaraX
+            if enPantalla > SCREEN_WIDTH - MARGEN_CAMARA - CASILLA_PIXEL:
+                self.camaraX = posicionX - (SCREEN_WIDTH - MARGEN_CAMARA - CASILLA_PIXEL)
+            elif enPantalla < MARGEN_CAMARA:
+                self.camaraX = posicionX - MARGEN_CAMARA
+            self.camaraX = int(max(0, min(self.camaraX, ANCHO_MUNDO - SCREEN_WIDTH)))
+
+        # Vertical: lo mismo con las filas. posicionY es la y del jugador en el mundo (con el HUD).
+        # Con 27 filas o menos el laberinto cabe entero y camaraY se queda en 0.
+        if posicionY is not None:
+            enPantalla = posicionY - self.camaraY
+            if enPantalla > SCREEN_HEIGHT - MARGEN_CAMARA - CASILLA_PIXEL:
+                self.camaraY = posicionY - (SCREEN_HEIGHT - MARGEN_CAMARA - CASILLA_PIXEL)
+            elif enPantalla < BIAS + MARGEN_CAMARA:
+                self.camaraY = posicionY - (BIAS + MARGEN_CAMARA)
+        self.camaraY = int(max(0, min(self.camaraY, ALTO_MUNDO - SCREEN_HEIGHT)))
+        return self.camaraX
         enPantalla = posicionX - self.camaraX
         if enPantalla > SCREEN_WIDTH - MARGEN_CAMARA - CASILLA_PIXEL:
             self.camaraX = posicionX - (SCREEN_WIDTH - MARGEN_CAMARA - CASILLA_PIXEL)
@@ -674,12 +728,12 @@ class Maze:
 
         eqCasilla = Maze.calcularCasilla(x, y)
 
-        if x >= ANCHO_MUNDO or y > SCREEN_HEIGHT or x < 0 or y < 0:
+        if x >= ANCHO_MUNDO or y >= ALTO_MUNDO or x < 0 or y < 0:
             logging.info("esAlcanzble : X= %s and Y= %s", x, y)
             if x >= ANCHO_MUNDO or x < 0 :
                 logging.info("esAlcanzble : X fuera de rango. %s", x)
                 return False
-            elif y > SCREEN_HEIGHT or y < 0:
+            elif y >= ALTO_MUNDO or y < 0:
                 logging.info("esAlcanzble : Y fuera de rango. %s", y)
                 return False
             else:
@@ -869,14 +923,16 @@ class Smoke(pygame.sprite.Sprite):
 
 class Puerta(pygame.sprite.Sprite):
 
-    def __init__(self, pivot_x, pivot_y, orientacion, casilla=None):
+    # 'casillas': todas las casillas que ocupa (1 a 3); 'casilla' es la primera (la de la bisagra).
+    def __init__(self, pivot_x, pivot_y, orientacion, casilla=None, casillas=None):
         super().__init__()
 
         self.orientacion = orientacion
         self.casilla = casilla
+        self.casillas = list(casillas) if casillas else ([casilla] if casilla is not None else [])
 
         self.ancho = 15
-        self.alto = 32
+        self.alto = CASILLA_PIXEL * max(1, len(self.casillas))   # largo de la hoja
 
         self.image_original = pygame.Surface(
             (self.ancho, self.alto),

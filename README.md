@@ -48,7 +48,8 @@ alcanzable, objetos sobre suelo, una salida, niveles repetidos…
 | Tecla | Acción |
 |---|---|
 | ← ↑ → ↓ | Mover al jugador |
-| ESPACIO | Disparar |
+| ESPACIO | Disparar con la pistola o batazo con el bate (sin balas, siempre el bate) |
+| 1 / 2 | Elegir el bate / la pistola (el jugador lleva en la mano el arma elegida) |
 | P | Pausa |
 | S | Música on/off |
 | ESC | Guardar la partida y salir |
@@ -148,13 +149,14 @@ flowchart TD
 | Bala enemiga | −10 de vida |
 | Tras una herida | 1 s sin recibir otra |
 | Balas para matar | 2 a un enemigo (+50 puntos), 4 al jefe (+200 puntos) |
+| Bate (sin balas) | Un batazo quita lo mismo que una bala: 2 a un enemigo, 4 al jefe. Golpea en arco delante del jugador, no atraviesa paredes ni puertas cerradas y alerta al enemigo golpeado |
 | Hueso / pila de huesos | +10 puntos / +50 puntos y 10 huesos |
 | Moneda de oro | +100 puntos |
 | Botiquín | +30 de vida |
 | Vida a 0 | GAME OVER |
 | Tocar la bandera de salida | Nivel completado |
 
-Los valores de combate son constantes al principio de `Laberinto.py` (`DANO_ENEMIGO`, `DANO_BALA_JUGADOR`,
+Los valores de combate son constantes al principio de `Laberinto.py` (`DANO_ENEMIGO`, `DANO_BALA_JUGADOR`, `DANO_BATE`,
 `VIDA_JEFE`…).
 
 ### Enemigos
@@ -191,7 +193,7 @@ capas recortadas a 3×2 para que se lea; en el fichero real tienen `width` × `h
   "oscuridad": 0.9,
   "layers": [
     {"name": "Background", "tiles": [[2, 2, 2], [2, 1, 2]]},
-    {"name": "Objects",    "tiles": [[0, 0, 0], [0, 3, 0]]}
+    {"name": "Objects",    "tiles": [[2, 2, 2], [2, 3, 2]]}
   ]
 }
 ```
@@ -199,9 +201,18 @@ capas recortadas a 3×2 para que se lea; en el fichero real tienen `width` × `h
 - Los números de `tiles` son la posición en `tileNames` **empezando en 1** (0 = vacío):
   1 `Floor` suelo, 2 `Wall` pared, 3 `Bone` hueso, 4 `DogDown1` posición de enemigo, 5 `Exit` salida.
 - `Background`: suelo y paredes. `Objects`: huesos, posibles posiciones de enemigos y la salida.
+  `Objects` repite además el fondo: `Wall` en cada pared y `Floor` en cada suelo sin objeto (nunca 0).
+  Así no se pueden poner objetos sobre paredes y sirve de doble chequeo: el juego avisa si alguna
+  casilla de `Objects` no coincide con el fondo.
+- `Door` (puerta): 2 o 3 casillas de puerta seguidas, en fila o en columna, son una sola puerta para
+  pasillos de 2 o 3 casillas de ancho (una hoja que las cruza y se abre entera con `D` desde cualquiera
+  de ellas). Más de 3 seguidas se parten en puertas de 3 y el juego avisa al cargar el nivel.
+- `Boss` (opcional): casilla donde empieza el jefe enemigo (uno por nivel). Si el nivel no lo marca, el
+  juego lo coloca al azar como a los perros.
 - `playerSpawnX/Y`: casilla de inicio del jugador (columna, fila).
 - `oscuridad` (opcional, 0-1): nivel oscuro; sólo se ve el haz de la linterna. `Level_2` es oscuro (90 %).
-- Tamaño máximo: 40×27 casillas. Si cabe, el nivel se rodea de un marco de paredes.
+- Tamaño máximo: 64×64 casillas (con scroll horizontal y vertical). Si cabe en 40×27, el nivel se
+  rodea de un marco de paredes.
 
 ---
 
