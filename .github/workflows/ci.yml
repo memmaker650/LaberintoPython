@@ -1,0 +1,42 @@
+# Integración continua: en cada push a master y en cada pull request ejecuta
+# los tests y genera el paquete (sin publicarlo). El paquete queda 14 días como
+# artefacto descargable en la ejecución de Actions.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Instalar dependencias
+        # pyobjus solo existe para macOS: en Linux se omite.
+        run: |
+          grep -viE '^\s*pyobjus' requirements.txt > "$RUNNER_TEMP/requirements.txt"
+          python -m pip install -q -r "$RUNNER_TEMP/requirements.txt"
+
+      - name: Tests
+        run: python -m pytest -q
+
+      - name: Construir paquete
+        run: ./build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paquete
+          path: dist/*
+          retention-days: 14

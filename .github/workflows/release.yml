@@ -1,0 +1,90 @@
+# Genera el paquete versionado del juego y lo publica como release de GitHub.
+#
+# Se lanza:
+#   - al subir un tag que empiece por "v":   git tag v0.3 && git push origin v0.3
+#   - a mano desde la pestaña Actions (Release > Run workflow), indicando la versión.
+#     Si el tag ya existe (p. ej. uno antiguo como v0.2) se empaqueta el código de
+#     ese tag; si no existe, se crea sobre el último commit de master.
+#
+# Antes de publicar ejecuta los tests. Lanzándolo a mano se pueden saltar.
+# Los tags con guion (v0.3-beta.1) se publican como pre-release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión a publicar (p. ej. v0.3)"
+        required: true
+      skip_tests:
+        description: "Publicar aunque fallen los tests (no ejecutarlos)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # necesario para crear la release y subir los ficheros
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      SDL_VIDEODRIVER: dummy
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Determinar versión y código a empaquetar
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          TAG="${INPUT_VERSION:-$GITHUB_REF_NAME}"
+          [[ "$TAG" == v* ]] || TAG="v$TAG"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            REF="$TAG"
+          else
+            REF="$GITHUB_SHA"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "Versión $TAG, código de $REF ($(git rev-parse --short "$REF^{commit}"))"
+          # Copia del código exacto de esa versión para pasarle los tests.
+          git worktree add --detach "$RUNNER_TEMP/src" "$REF"
+
+      - name: Instalar dependencias
+        if: ${{ !inputs.skip_tests }}
+        working-directory: ${{ runner.temp }}/src
+        run: |
+          grep -viE '^\s*pyobjus' requirements.txt > "$RUNNER_TEMP/requirements.txt"
+          python -m pip install -q -r "$RUNNER_TEMP/requirements.txt"
+
+      - name: Tests
+        if: ${{ !inputs.skip_tests }}
+        working-directory: ${{ runner.temp }}/src
+        run: python -m pytest -q
+
+      - name: Construir paquete
+        env:
+          GIT_REF: ${{ steps.version.outputs.ref }}
+        run: ./build.sh "${{ steps.version.outputs.tag }}"
+
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          FLAGS=(--title "$TAG" --generate-notes --target "$GITHUB_SHA")
+          [[ "$TAG" == *-* ]] && FLAGS+=(--prerelease)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* "${FLAGS[@]}"
+          fi

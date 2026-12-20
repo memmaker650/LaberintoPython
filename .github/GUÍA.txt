@@ -1,0 +1,115 @@
+==============================================================================
+  GUÍA RÁPIDA: PAQUETES Y VERSIONES DE LABERINTOPYTHON
+==============================================================================
+
+IMPORTANTE: crear un tag NO genera nada en tu ordenador. El paquete lo
+genera GitHub (GitHub Actions) y lo deja en la release, en la página del
+repositorio > "Releases". El dashboard lee de ahí, no de la carpeta dist/.
+La carpeta dist/ solo se llena si ejecutas ./build.sh a mano.
+
+Rama principal de este proyecto: master.
+
+
+------------------------------------------------------------------------------
+1. PUBLICAR UNA VERSIÓN NUEVA
+------------------------------------------------------------------------------
+
+    git status                  (todo commiteado)
+    git push                    (todo subido a master)
+    git tag --sort=-v:refname | head -3     (ver la última versión)
+    git tag v0.3
+    git push origin v0.3
+
+En 2-3 minutos, en GitHub:
+  - Actions > "Release" en verde.
+  - Releases > v0.3 con LaberintoPython-0.3.tar.gz, .zip y .sha256.
+  - En el dashboard: "Sincronizar ahora".
+
+Si los tests fallan, la release NO se publica (Actions sale en rojo).
+Arregla el problema, haz commit y push, y relánzala (punto 2).
+
+
+------------------------------------------------------------------------------
+2. PUBLICAR A MANO (o un tag antiguo, o saltando los tests)
+------------------------------------------------------------------------------
+
+GitHub > Actions > "Release" (izquierda) > "Run workflow":
+  - version:     v0.2 (o la que sea)
+  - skip_tests:  márcalo solo si quieres publicar aunque fallen los tests.
+
+Si el tag ya existe, se empaqueta el código de ese tag.
+Si no existe, se crea sobre el último commit de master.
+Si la release ya existía, se reemplazan sus ficheros.
+
+
+------------------------------------------------------------------------------
+3. QUÉ HACE CADA COSA
+------------------------------------------------------------------------------
+
+  .github/workflows/ci.yml
+      En cada push a master y en cada pull request: instala dependencias
+      (Python 3.11, sin pyobjus que es solo de macOS), pasa los tests y
+      genera el paquete de prueba (Actions > la ejecución > Artifacts).
+
+  .github/workflows/release.yml
+      Al subir un tag v*: tests + paquete + release en GitHub.
+
+  build.sh
+      Construye el paquete. Se puede ejecutar en local:
+          ./build.sh v0.3                 -> dist/LaberintoPython-0.3.*
+          ./build.sh                      -> versión calculada con git
+          GIT_REF=v0.2 ./build.sh v0.2    -> el código de un tag concreto
+      Solo empaqueta lo que está en git: lo no commiteado NO entra.
+
+
+------------------------------------------------------------------------------
+4. QUÉ LLEVA EL PAQUETE
+------------------------------------------------------------------------------
+
+  Code/ (sin Code/Pruebas), Resources/, Levels/, DB/, MazeMapCreator/,
+  requirements.txt, README.md, más:
+    VERSION    la versión
+    jugar.sh   arranca el juego; la primera vez crea un venv con
+               python3.11 e instala las dependencias.
+
+  NO lleva: tests/, venv, .idea, Historico-SVN, el .ods ni el informe html.
+
+  Para cambiarlo: edita INCLUDE y EXCLUDE al principio de build.sh.
+
+Para usar el paquete:
+    tar -xzf LaberintoPython-0.3.tar.gz
+    cd LaberintoPython-0.3
+    ./jugar.sh
+
+
+------------------------------------------------------------------------------
+5. VERSIONES (vMAYOR.MENOR.PARCHE)
+------------------------------------------------------------------------------
+
+  v0.3 -> v0.3.1   arreglo de un fallo
+  v0.3 -> v0.4     algo nuevo (nivel, arma, enemigo...)
+  v0.x -> v1.0     cuando el juego esté "terminado"
+  v0.4-beta.1      versión de prueba (sale como pre-release)
+
+  Siempre con "v" delante: el workflow solo reacciona a tags v*.
+
+
+------------------------------------------------------------------------------
+6. ARREGLOS RÁPIDOS
+------------------------------------------------------------------------------
+
+Tag creado pero no subido, quiero quitarlo:
+    git tag -d v0.3
+
+Tag subido por error:
+    1. GitHub > Releases > la release > Delete.
+    2. git push origin --delete v0.3 && git tag -d v0.3
+    Mejor que reutilizar el número: publica la siguiente.
+
+Error 403 / "Resource not accessible by integration" al publicar:
+    Settings > Actions > General > Workflow permissions >
+    "Read and write permissions" > Save. Y relanza (punto 2).
+
+El push falla con "cert already in hash table" en GitKraken:
+    Usa la terminal (git push) o activa en GitKraken el Git del sistema
+    (Preferences > Experimental > Use Git executable > /usr/bin/git).

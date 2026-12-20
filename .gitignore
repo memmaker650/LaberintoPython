@@ -12,3 +12,6 @@ venv2/
 # Caché de Python y pytest
 __pycache__/
 .pytest_cache/
+
+# Paquetes generados por build.sh
+dist/
