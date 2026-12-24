@@ -9,12 +9,13 @@ if DIR_CODIGO not in sys.path:
 # Las rutas del juego (Resources, Levels, Code/assets) son relativas a la
 # raíz del proyecto. Nos situamos ahí ANTES de importar los módulos que cargan imágenes,
 # para que el juego arranque igual desde la raíz, desde Code/ o desde PyCharm.
-DIR_PROYECTO = os.path.dirname(DIR_CODIGO)
+import rutas
+DIR_PROYECTO = str(rutas.carpeta_proyecto())
 os.chdir(DIR_PROYECTO)
-DIR_NIVELES = os.path.join(DIR_PROYECTO, "Levels")
+# Levels/ del proyecto o, en la .app, la carpeta que comparte con el editor de niveles.
+DIR_NIVELES = str(rutas.carpeta_niveles())
 # Logs y base de datos van a la carpeta de datos del sistema, fuera del proyecto (ver rutas.py):
 # en macOS ~/Library/Application Support/com.SkullWithGasMask/OctopusMaze.
-import rutas
 DIR_DATOS = str(rutas.carpeta_datos())
 DIR_LOG = os.path.join(DIR_DATOS, "log")
 # Base de datos que viene con el proyecto: se copia a la carpeta de datos la primera vez.
@@ -2555,6 +2556,7 @@ if __name__ == "__main__":
     logging.warning("Inicio LaberintoPy!!! Datos en %s", DIR_DATOS)
     registro.limpiar_logs_antiguos(DIR_LOG)
     rutas.preparar_carpeta_datos(DIR_DATOS, RUTA_BD_INICIAL)
+    rutas.preparar_niveles()
 
     sqliteConnection = sqlite3.connect(RUTA_BD)
     cursor = sqliteConnection.cursor()
@@ -2578,7 +2580,7 @@ if __name__ == "__main__":
     # Parseo de fichero JSON
     logging.info('Start PARSEO JSON.')
     try:
-        with open('./Levels/Level_2.json', 'r') as file:
+        with open(os.path.join(DIR_NIVELES, "Level_2.json"), 'r') as file:
             data = json.load(file)
         logging.info("JSON File data = %s", data)
     
@@ -2589,7 +2591,7 @@ if __name__ == "__main__":
         logging.error("Error: Failed to decode JSON from the file.")
 
     try:
-        parser = LevelParser("./Levels")
+        parser = LevelParser(DIR_NIVELES)
         level_data = parser.load_by_name("Level_2.json")
         logging.info("Level loaded: %s %s %s", os.path.basename(level_data.path), level_data.width, level_data.height)
         print("Level loaded: ", os.path.basename(level_data.path), level_data.width, level_data.height)

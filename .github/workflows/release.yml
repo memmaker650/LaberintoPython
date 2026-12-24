@@ -29,6 +29,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     env:
       SDL_VIDEODRIVER: dummy
       SDL_AUDIODRIVER: dummy
@@ -87,4 +89,29 @@ jobs:
             gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" dist/* "${FLAGS[@]}"
+          fi
+
+  # DMG con el juego y el editor de niveles: solo se puede generar en macOS.
+  dmg:
+    needs: release
+    runs-on: macos-latest       # Apple Silicon: el DMG es para arm64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Generar y publicar el DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          git fetch -q --tags --force
+          GIT_REF="$TAG" ./build.sh "$TAG"
+          # Los tags anteriores a las .app no generan DMG.
+          if ls dist/*.dmg >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.dmg dist/*.dmg.sha256 --clobber
           fi

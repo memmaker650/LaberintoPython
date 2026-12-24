@@ -27,6 +27,22 @@ Funciona igual lanzándolo desde la raíz del proyecto, desde `Code/` o desde Py
 se sitúa en la raíz del proyecto para encontrar `Resources/` y `Levels/`. El log y la base de datos van a la
 carpeta de datos del sistema (ver «Base de datos y log»).
 
+### Aplicaciones para macOS (DMG)
+```bash
+./build.sh v0.3
+```
+En un Mac, además del `.tar.gz` y el `.zip`, genera `dist/LaberintoPython-0.3-arm64.dmg` con dos aplicaciones:
+**OctopusMaze.app** (el juego) y **MazeMapCreator.app** (el editor de niveles). Se instalan arrastrándolas a
+Aplicaciones. Como el resto del paquete, se hace con lo guardado en git; para probar cambios sin commit:
+`./build_dmg.sh 0.3-prueba`. Con `SIN_DMG=1` se omite.
+
+- **Niveles compartidos:** las dos usan `~/Library/Application Support/com.SkullWithGasMask/OctopusMaze/Levels`.
+  La primera que se abre copia ahí los niveles del juego; lo que se exporta en el editor lo carga el juego.
+  Al instalar una versión nueva se actualizan los niveles del juego, salvo los que se hayan editado.
+- **Sin firma de Apple:** en otro Mac, macOS bloquea la primera apertura. Se permite en Ajustes del Sistema →
+  Privacidad y seguridad → *Abrir igualmente*.
+- El DMG vale para la arquitectura del Mac donde se genera (arm64 = Apple Silicon).
+
 ### Tests
 ```bash
 venv2/bin/python -m pytest
@@ -253,6 +269,7 @@ LaberintoPython/
 ├── Resources/        imágenes, iconos y sonidos
 ├── DB/OctoMaze.db    base de datos inicial (se copia a la carpeta de datos la primera vez)
 ├── tests/            tests de pytest
+├── empaquetado/      configuración de PyInstaller para las .app (ver build_dmg.sh)
 ├── Historico-SVN/    versiones antiguas
 ├── requirements.txt
 └── pytest.ini

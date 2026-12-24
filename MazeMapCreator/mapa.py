@@ -16,14 +16,17 @@ import sys
 
 DIR_EDITOR = os.path.dirname(os.path.abspath(__file__))
 DIR_PROYECTO = os.path.dirname(DIR_EDITOR)
-DIR_NIVELES = os.path.join(DIR_PROYECTO, "Levels")
-DIR_RECURSOS = os.path.join(DIR_PROYECTO, "Resources")
 
 # El editor usa el mismo analizador de niveles que el juego para avisar de problemas.
 _DIR_CODIGO = os.path.join(DIR_PROYECTO, "Code")
 if _DIR_CODIGO not in sys.path:
     sys.path.insert(0, _DIR_CODIGO)
 from levels_parser import JEFE, MAX_CASILLAS_PUERTA, OBJETOS_NIVEL, Layer, LevelData, agruparPuertas  # noqa: E402,F401
+import rutas  # noqa: E402
+
+# Levels/ del proyecto o, en la .app, la carpeta de niveles que comparte con el juego.
+DIR_NIVELES = str(rutas.carpeta_niveles())
+DIR_RECURSOS = str(rutas.carpeta_proyecto() / "Resources")
 
 SUELO = "Floor"
 PARED = "Wall"

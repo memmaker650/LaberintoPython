@@ -126,3 +126,72 @@ def test_al_arrancar_prepara_la_carpeta_y_abre_esa_bd():
     arranque = codigo[codigo.index('if __name__ == "__main__":'):]
     assert "rutas.preparar_carpeta_datos(DIR_DATOS, RUTA_BD_INICIAL)" in arranque
     assert arranque.index("rutas.preparar_carpeta_datos(") < arranque.index("sqlite3.connect(RUTA_BD)")
+
+
+# ---- Niveles: Levels/ del proyecto o, en las .app, la carpeta que comparten el juego y el editor ----
+
+def test_desde_el_codigo_los_niveles_son_los_del_proyecto():
+    proyecto = Path(Laberinto.__file__).resolve().parent.parent
+    assert not rutas.empaquetado()
+    assert rutas.carpeta_proyecto() == proyecto and rutas.carpeta_niveles() == proyecto / "Levels"
+    assert Path(Laberinto.DIR_NIVELES) == proyecto / "Levels"
+
+
+@pytest.fixture
+def app_empaquetada(monkeypatch, tmp_path):
+    interior = tmp_path / "Juego.app" / "Contents" / "Frameworks"
+    (interior / "Levels").mkdir(parents=True)
+    (interior / "Levels" / "Level_0.json").write_text("cero")
+    (interior / "Levels" / "Level_1.json").write_text("uno")
+    monkeypatch.setattr(rutas.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(rutas.sys, "_MEIPASS", str(interior), raising=False)
+    monkeypatch.setenv(rutas.VARIABLE_CARPETA, str(tmp_path / "datos"))
+    return interior
+
+
+def test_en_la_app_los_niveles_van_a_la_carpeta_de_datos(app_empaquetada, tmp_path):
+    assert rutas.carpeta_proyecto() == app_empaquetada
+    assert rutas.carpeta_niveles() == tmp_path / "datos" / "Levels"
+    rutas.preparar_niveles()
+    assert sorted(f.name for f in rutas.carpeta_niveles().glob("*.json")) == \
+        ["Level_0.json", "Level_1.json"]
+
+
+def test_desde_el_codigo_no_se_copian_niveles(monkeypatch):
+    monkeypatch.setattr(rutas, "instalar_niveles", lambda *a: pytest.fail("no debe copiar"))
+    rutas.preparar_niveles()
+
+
+def test_version_nueva_actualiza_los_niveles_salvo_los_editados(app_empaquetada):
+    originales, niveles = app_empaquetada / "Levels", rutas.carpeta_niveles()
+    rutas.preparar_niveles()
+    (niveles / "Level_1.json").write_text("editado")
+    (niveles / "Level_9.json").write_text("creado")
+    for n in (0, 1, 2):
+        (originales / f"Level_{n}.json").write_text(f"version nueva {n}")
+    assert rutas.instalar_niveles(originales, niveles) == ["Level_0.json", "Level_2.json"]
+    assert (niveles / "Level_0.json").read_text() == "version nueva 0"
+    assert (niveles / "Level_1.json").read_text() == "editado"
+    assert (niveles / "Level_9.json").read_text() == "creado"
+    assert rutas.instalar_niveles(originales, niveles) == []
+
+
+def test_registro_de_niveles_danado_no_pierde_lo_editado(app_empaquetada):
+    rutas.preparar_niveles()
+    niveles = rutas.carpeta_niveles()
+    (niveles / rutas.REGISTRO_NIVELES).write_text("esto no es json")
+    (niveles / "Level_0.json").write_text("editado")
+    rutas.preparar_niveles()
+    assert (niveles / "Level_0.json").read_text() == "editado"
+
+
+def test_el_registro_no_aparece_como_nivel(app_empaquetada):
+    from levels_parser import LevelParser
+    rutas.preparar_niveles()
+    assert [Path(f).name for f in LevelParser(str(rutas.carpeta_niveles())).list_level_files()] == \
+        ["Level_0.json", "Level_1.json"]
+
+
+def test_al_arrancar_el_juego_prepara_los_niveles():
+    codigo = Path(Laberinto.__file__).read_text(encoding="utf-8")
+    assert "rutas.preparar_niveles()" in codigo[codigo.index('if __name__ == "__main__":'):]

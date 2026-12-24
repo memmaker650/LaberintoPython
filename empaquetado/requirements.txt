@@ -1,0 +1,5 @@
+# Entorno con el que build_dmg.sh genera las aplicaciones (.venv-dmg). Mismas versiones que el juego.
+pygame==2.6.1
+plyer==2.1.0
+pyobjus==1.2.3
+pyinstaller==6.22.3

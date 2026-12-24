@@ -15,3 +15,6 @@ __pycache__/
 
 # Paquetes generados por build.sh
 dist/
+
+# Entorno con el que build_dmg.sh genera las .app
+.venv-dmg/

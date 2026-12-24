@@ -4,6 +4,9 @@
 # Uso:
 #   ./build.sh v0.3          -> dist/LaberintoPython-0.3.tar.gz y .zip
 #   ./build.sh               -> versión sacada de git (git describe), p. ej. 0.2-3-gabc123
+#   En un Mac genera también el DMG con el juego y el editor de niveles (ver build_dmg.sh):
+#                               dist/LaberintoPython-0.3-arm64.dmg
+#   SIN_DMG=1 ./build.sh     -> sin el DMG
 #   GIT_REF=v0.2 ./build.sh v0.2   -> empaqueta el código tal como estaba en el tag v0.2
 #
 # Solo se empaquetan ficheros guardados en git: los cambios sin commit NO entran.
@@ -87,4 +90,13 @@ tar -czf "$OUT/$PKG.tar.gz" -C "$STAGE" "$PKG"
 (cd "$OUT" && shasum -a 256 "$PKG.tar.gz" "$PKG.zip" > "$PKG.sha256")
 
 echo "Paquetes generados:"
-ls -lh "$OUT/$PKG".*
+ls -lh "$OUT/$PKG".tar.gz "$OUT/$PKG".zip "$OUT/$PKG".sha256
+
+# --- DMG (solo macOS) ------------------------------------------------------------
+if [[ "$(uname)" == "Darwin" && -z "${SIN_DMG:-}" ]]; then
+  if grep -qs "def carpeta_niveles" "$STAGE/$PKG/Code/rutas.py"; then
+    OUT_DIR="$OUT" "$DIR/build_dmg.sh" "$VERSION" "$STAGE/$PKG"
+  else
+    echo "  Aviso: el código de $GIT_REF es anterior a las aplicaciones .app, no se genera el DMG."
+  fi
+fi

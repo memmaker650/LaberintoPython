@@ -945,6 +945,7 @@ class Editor:
 
 
 def main(argumentos):
+    modelo.rutas.preparar_niveles()
     pygame.init()
     pantalla = pygame.display.set_mode(TAMANO_VENTANA, pygame.RESIZABLE)
     editor = Editor(pantalla, argumentos[0] if argumentos else None)

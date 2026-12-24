@@ -8,6 +8,10 @@ python3 MazeMapCreator/mazeMapCreator.py                      # mapa nuevo de 32
 python3 MazeMapCreator/mazeMapCreator.py Levels/Level_0.json  # abre un nivel
 ```
 
+En macOS también está como aplicación, `MazeMapCreator.app`, dentro del DMG del juego. Ahí **Importar / Exportar**
+usan la carpeta de niveles que comparte con el juego instalado
+(`~/Library/Application Support/com.SkullWithGasMask/OctopusMaze/Levels`), no la `Levels/` del proyecto.
+
 - **Izquierda:** elementos (suelo, pared, inicio del jugador, enemigo, jefe enemigo, puerta, alarma, salida, llaves,
   oro...). El jefe es único: ponerlo en otra casilla lo mueve. Si no se pone, el juego lo coloca al azar.
   Clic para elegir uno.
