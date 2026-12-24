@@ -761,3 +761,69 @@ def test_jefe_en_la_paleta(editor):
     clic(editor, centro_casilla(editor, 9, 4))
     assert editor.mapa.objetos.get((9, 4)) == modelo.JEFE and (6, 6) not in editor.mapa.objetos
     assert editor.iconos.get("wilber-eeek.png") is not None
+
+
+# ---------- Un solo final de nivel ----------
+
+def test_el_modelo_no_admite_dos_salidas():
+    m = Mapa(10, 10)
+    assert m.pintar(3, 3, "Exit") is True and m.pintar(3, 3, "Exit") is False
+    assert m.pintar(0, 5, "Exit") is False
+    assert m.objetos == {(3, 3): "Exit"} and m.fondo[5][0] == PARED       # la casilla queda como estaba
+    m.pintar(3, 3, BORRAR)
+    assert m.pintar(5, 5, "Exit") is True
+
+
+@pytest.mark.parametrize("cerrar", ["intro", "escape", "aceptar"])
+def test_segunda_salida_abre_el_aviso(editor, cerrar):
+    elegir(editor, "Exit")
+    clic(editor, centro_casilla(editor, 5, 5))
+    assert editor.dialogo is None and editor.mapa.objetos == {(5, 5): "Exit"}
+    pasos = len(editor.deshacer)
+    clic(editor, centro_casilla(editor, 9, 9))
+    assert editor.dialogo == "salida" and editor.mapa.objetos == {(5, 5): "Exit"}
+    editor.dibujar()
+    if cerrar == "aceptar":
+        clic(editor, editor.botonesDialogo()[1].center)
+    else:
+        tecla(editor, pygame.K_RETURN if cerrar == "intro" else pygame.K_ESCAPE)
+    assert editor.dialogo is None and editor.trazo is None and len(editor.deshacer) == pasos
+    # Sobre la misma casilla no avisa, y borrándola se puede poner en otro sitio.
+    clic(editor, centro_casilla(editor, 5, 5))
+    assert editor.dialogo is None
+    clic(editor, centro_casilla(editor, 5, 5), boton=3)
+    clic(editor, centro_casilla(editor, 9, 9))
+    assert editor.dialogo is None and editor.mapa.objetos == {(9, 9): "Exit"}
+
+
+def test_arrastrar_la_salida_solo_pone_una(editor):
+    elegir(editor, "Exit")
+    editor.manejar(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=centro_casilla(editor, 5, 5), button=1))
+    editor.manejar(pygame.event.Event(pygame.MOUSEMOTION, pos=centro_casilla(editor, 8, 5), rel=(1, 0),
+                                      buttons=(1, 0, 0)))
+    editor.manejar(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=centro_casilla(editor, 8, 5), button=1))
+    assert editor.mapa.objetos == {(5, 5): "Exit"} and editor.dialogo is None
+
+
+# ---------- Disquete en Exportar ----------
+
+def iconos_de_exportar(editor, monkeypatch):
+    vistos, original = [], editor.boton
+    monkeypatch.setattr(editor, "boton", lambda rect, texto, **k: (
+        vistos.append(k.get("icono") is not None) if texto == "Exportar" else None, original(rect, texto, **k)))
+    editor.dibujar()
+    monkeypatch.setattr(editor, "boton", original)
+    return vistos
+
+
+def test_disquete_solo_al_guardar_un_nivel_que_ya_existe(editor, monkeypatch, tmp_path):
+    assert iconos_de_exportar(editor, monkeypatch) == [False]                  # nivel nuevo
+    editor.exportar(str(tmp_path / "Mio.json"))
+    assert iconos_de_exportar(editor, monkeypatch) == [True]                   # ya existe
+    editor.nuevo()
+    assert iconos_de_exportar(editor, monkeypatch) == [False]
+    editor.importar(str(tmp_path / "Mio.json"))
+    editor.abrirDialogo("exportar")
+    assert iconos_de_exportar(editor, monkeypatch) == [True, True]             # barra y diálogo
+    editor.textoFichero = "Otro.json"
+    assert iconos_de_exportar(editor, monkeypatch) == [True, False]            # con otro nombre es un fichero nuevo

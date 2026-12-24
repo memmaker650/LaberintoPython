@@ -15,6 +15,7 @@ usan la carpeta de niveles que comparte con el juego instalado
 - **Izquierda:** elementos (suelo, pared, inicio del jugador, enemigo, jefe enemigo, puerta, alarma, salida, llaves,
   oro...). El jefe es único: ponerlo en otra casilla lo mueve. Si no se pone, el juego lo coloca al azar.
   Clic para elegir uno.
+  Sólo puede haber un final de nivel (salida): al intentar poner otro salta un aviso. Para moverlo, bórralo antes.
 - **Centro:** el mapa con su cuadrícula.
   - Botón izquierdo: pinta (se puede arrastrar).
   - Botón derecho: quita el objeto de la casilla o, si no hay ninguno, pone pared.
@@ -33,6 +34,8 @@ usan la carpeta de niveles que comparte con el juego instalado
   las casillas nuevas son suelo y el borde nuevo, pared (el nivel sigue cerrado).
 - **Nuevo:** mapa vacío con el tamaño de X e Y.
 - **Importar / Exportar:** niveles JSON de la carpeta `Levels/`. También se puede arrastrar un `.json` a la ventana.
+  El botón **Exportar** lleva un disquete cuando guarda un nivel que ya existe (importado o ya exportado); en un
+  nivel nuevo, no.
   Al exportar se escriben siempre los `tileNames` de `Level_0.json` y se conserva la `oscuridad` del nivel.
   La capa `Objects` se exporta repitiendo el fondo (`Floor`/`Wall`) donde no hay objeto. Al importar se
   avisa si no coincide con el fondo o si es un nivel antiguo con ceros.

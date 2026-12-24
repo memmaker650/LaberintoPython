@@ -32,10 +32,11 @@ SUELO = "Floor"
 PARED = "Wall"
 ENEMIGO = "DogDown1"
 INICIO = "Inicio"     # herramienta: casilla de inicio del jugador
+SALIDA = "Exit"       # final del nivel: sólo puede haber uno
 BORRAR = "Borrar"     # herramienta: quita el objeto de la casilla
 
 # tileNames que se escriben al exportar (los mismos ids que Level_0.json).
-TILE_NAMES = [SUELO, PARED, "Bone", ENEMIGO, "Exit", "Alarm", "PileOfBones", "Key", "DoorKey", "Mushroom",
+TILE_NAMES = [SUELO, PARED, "Bone", ENEMIGO, SALIDA, "Alarm", "PileOfBones", "Key", "DoorKey", "Mushroom",
               "RedStar", "Tunnel", "Gold", "Grenade", "FirstAid", "Door", JEFE]
 # Lo que se puede poner en la capa Objects: los objetos del juego, los enemigos y el jefe (sólo uno).
 OBJETOS = [n for n in TILE_NAMES if n in OBJETOS_NIVEL or n in (ENEMIGO, JEFE)]
@@ -174,6 +175,8 @@ class Mapa:
             self.fondo[y][x] = SUELO
             self.inicio = (x, y)
         elif herramienta in OBJETOS:
+            if herramienta == SALIDA and self.otraSalida(x, y) is not None:
+                return False                 # sólo un final de nivel: hay que borrar antes el que hay
             self.fondo[y][x] = SUELO
             if herramienta == JEFE:          # sólo hay un jefe: se mueve a la nueva casilla
                 self.objetos = {p: n for p, n in self.objetos.items() if n != JEFE}
@@ -181,6 +184,10 @@ class Mapa:
         else:
             raise ValueError(f"Herramienta desconocida: {herramienta}")
         return self.estado() != antes
+
+    # Casilla del final de nivel si ya está puesto en otra que no sea (x, y); si no, None.
+    def otraSalida(self, x, y):
+        return next((p for p, n in self.objetos.items() if n == SALIDA and p != (x, y)), None)
 
     # Botón derecho: quita el objeto; si no hay ninguno, pone pared.
     def borrar(self, x, y):

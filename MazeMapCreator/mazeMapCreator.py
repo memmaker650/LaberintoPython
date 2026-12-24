@@ -16,6 +16,8 @@ MazeMapCreator: editor gráfico de niveles para el juego (pygame-ce o pygame).
   - Importar / Exportar: niveles JSON de la carpeta Levels/ (también se puede arrastrar un .json
     a la ventana para abrirlo). Al importar mandan las casillas: si width/height u otras dimensiones
     del fichero no cuadran con ellas, se pregunta si se quiere corregir el fichero (sólo eso).
+    Exportar lleva un disquete cuando guarda un nivel que ya existe; en uno nuevo, no.
+  - Sólo puede haber un final de nivel: al intentar poner otro salta un aviso.
   - Atajos: Ctrl/Cmd+Z deshacer, Ctrl/Cmd+O importar, Ctrl/Cmd+S exportar, ESC cerrar diálogo.
 """
 
@@ -26,7 +28,7 @@ import sys
 import pygame
 
 import mapa as modelo
-from mapa import BORRAR, ENEMIGO, INICIO, JEFE, PARED, SUELO, Mapa
+from mapa import BORRAR, ENEMIGO, INICIO, JEFE, PARED, SALIDA, SUELO, Mapa
 
 TAMANO_VENTANA = (1200, 820)
 ANCHO_PANEL = 210
@@ -104,7 +106,7 @@ class Editor:
         self.deshacer = []
         self.herramienta = PARED
         self.trazo = None                # (botón, estado antes del trazo, última casilla)
-        self.dialogo = None              # None, "importar", "exportar", "sobrescribir", "salir", "corregir"
+        self.dialogo = None              # None, "importar", "exportar", "sobrescribir", "salir", "corregir", "salida"
         self.datosFichero = None         # JSON importado con errores de dimensiones (para corregirlo)
         self.erroresFichero = []
         self.textoFichero = ""
@@ -117,6 +119,7 @@ class Editor:
         self.fuentePequena = pygame.font.SysFont("Arial", 14)
         self.fuenteTitulo = pygame.font.SysFont("Arial", 22, bold=True)
         self.iconos = {}
+        self.disquete = self.iconoDisquete()
         self.cacheCasillas = {}
         self.superficieMapa = None       # parte visible del mapa ya pintada (se rehace al cambiar)
         self.claveMapa = None            # (tamaño de casilla, posición, tamaño) de superficieMapa
@@ -584,6 +587,8 @@ class Editor:
         if casilla is not None and self.verCamara and boton == 1 and pygame.key.get_mods() & pygame.KMOD_SHIFT:
             self.moviendoCamara = True
             self.centrarCamara(casilla)
+        elif casilla is not None and boton == 1 and self.herramienta == SALIDA and self.mapa.otraSalida(*casilla):
+            self.abrirDialogo("salida")      # ya hay un final de nivel: aviso y no se pone otro
         elif casilla is not None:
             self.trazo = (boton, self.mapa.estado(), casilla)
             if self.pintarEn(casilla, boton):
@@ -617,6 +622,11 @@ class Editor:
             elif (ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE) or \
                     (ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and no.collidepoint(ev.pos)):
                 self.noCorregirFichero()
+            return
+        if self.dialogo == "salida":
+            if (ev.type == pygame.KEYDOWN and ev.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_ESCAPE)) or \
+                    (ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1 and no.collidepoint(ev.pos)):
+                self.dialogo = None
             return
         if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
             self.dialogo = "exportar" if self.dialogo == "sobrescribir" else None
@@ -758,12 +768,28 @@ class Editor:
         pygame.draw.circle(sup, (60, 40, 20), bisagra, max(2, c // 6))
         pygame.draw.rect(sup, COLOR_PUERTA_ANCHA, marco, max(2, c // 10))
 
-    def boton(self, rect, texto, elegido=False, color=None):
+    def boton(self, rect, texto, elegido=False, color=None, icono=None):
         encima = rect.collidepoint(pygame.mouse.get_pos())
         fondo = color or (BOTON_ELEGIDO if elegido else BOTON_ENCIMA if encima else BOTON)
         pygame.draw.rect(self.pantalla, fondo, rect, border_radius=5)
         etiqueta = self.fuente.render(texto, True, TEXTO)
-        self.pantalla.blit(etiqueta, etiqueta.get_rect(center=rect.center))
+        ancho = etiqueta.get_width() + (icono.get_width() + 6 if icono else 0)
+        x = rect.centerx - ancho // 2
+        if icono:
+            self.pantalla.blit(icono, icono.get_rect(midleft=(x, rect.centery)))
+        self.pantalla.blit(etiqueta, etiqueta.get_rect(midright=(x + ancho, rect.centery)))
+
+    # Disquete de "guardar": va en Exportar cuando se guarda un nivel que ya existe (importado o ya exportado).
+    @staticmethod
+    def iconoDisquete(tamano=18):
+        s = pygame.Surface((72, 72), pygame.SRCALPHA)       # se dibuja en grande y se reduce suavizado
+        pygame.draw.polygon(s, (70, 130, 220), [(4, 4), (56, 4), (68, 16), (68, 68), (4, 68)])
+        pygame.draw.rect(s, (215, 220, 230), (20, 4, 32, 22))       # pestaña metálica
+        pygame.draw.rect(s, (50, 70, 110), (38, 8, 8, 14))
+        pygame.draw.rect(s, (250, 250, 250), (14, 36, 44, 32))      # etiqueta
+        for y in (46, 56):
+            pygame.draw.line(s, (150, 160, 180), (20, y), (52, y), 4)
+        return pygame.transform.smoothscale(s, (tamano, tamano))
 
     def textoEn(self, texto, pos, color=TEXTO, fuente=None, ancho=None):
         fuente = fuente or self.fuente
@@ -781,7 +807,8 @@ class Editor:
         pygame.draw.rect(self.pantalla, PANEL, (0, 0, ancho, ALTO_BARRA))
         self.textoEn("MazeMapCreator", (MARGEN, 20), BOTON_ENCIMA, self.fuenteTitulo)
         for nombre, texto in BOTONES_BARRA + BOTONES_ZOOM:
-            self.boton(self.botones[nombre], texto, elegido=nombre == "camara" and self.verCamara)
+            self.boton(self.botones[nombre], texto, elegido=nombre == "camara" and self.verCamara,
+                       icono=self.disquete if nombre == "exportar" and self.ruta else None)
         for campo in self.campos:
             self.textoEn(campo.etiqueta, (campo.rect.x - 20, 22))
             pygame.draw.rect(self.pantalla, COLOR_CAMPO, campo.rect, border_radius=4)
@@ -904,8 +931,16 @@ class Editor:
             pygame.draw.rect(self.pantalla, COLOR_CAMPO, campo, border_radius=4)
             pygame.draw.rect(self.pantalla, BOTON_ENCIMA, campo, 2, border_radius=4)
             self.textoEn(self.textoFichero + "|", (campo.x + 10, campo.y + 9))
-            self.boton(si, "Exportar")
+            self.boton(si, "Exportar", icono=self.disquete if self.ruta and self.rutaExportar() == self.ruta else None)
             self.boton(no, "Cancelar")
+        elif self.dialogo == "salida":
+            self.textoEn("Sólo un final de nivel en cada nivel", (rect.x + 20, rect.y + 18), COLOR_AVISO,
+                         self.fuenteTitulo)
+            puesta = next((p for p, n in self.mapa.objetos.items() if n == SALIDA), None)
+            self.textoEn(f"Ya hay uno en la casilla {puesta}.", (rect.x + 20, rect.y + 62))
+            self.textoEn("Para cambiarlo de sitio, bórralo antes (botón derecho).", (rect.x + 20, rect.y + 90),
+                         TEXTO_SUAVE)
+            self.boton(no, "Aceptar")
         else:
             if self.dialogo == "sobrescribir":
                 titulo, detalle, texto = "¿Sobrescribir?", f"Ya existe {os.path.basename(self.rutaExportar())}.", "Sí"
